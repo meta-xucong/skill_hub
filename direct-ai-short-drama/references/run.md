@@ -6,11 +6,13 @@
 $skill = Join-Path $HOME '.codex\skills\direct-ai-short-drama'
 $d = Join-Path $skill 'scripts\drama.py'
 $p = Join-Path $HOME 'drama-projects\garden-01'
-python -B $d $p init '风里的红围巾' --ratio 16:9
+python -B $d $p init '风里的红围巾' --ratio 16:9 --full
 python -B $d $p status
 ```
 
 已有项目只运行 `status`。先读项目真实状态、原单、最新审阅、交付校验表和 Studio 当前版。状态摘要只是定位线索。旧工程没有 project.json 时，新建独立工作目录，记录原件路径和摘要，将需要的原片、角色参考和可用回片复制进项目。不给旧素材虚构订单。新项目的 plan.json、调色稿和剪辑表每轮改前另存版本。只有同时在做另一个片子才另开项目。
+
+进入制作前由代理运行 [项目预检](preflight.md)。已有项目跳过初始化，完整流程用 `--record` 接入检查。首次建片先测试列表，创建后把实际 projectId 关联到本地，再实测原制作读取。没有开拍授权时跳过收费服务查询，继续已授权的本地工作。只写分镜或跑离线示例可用普通 `init`。
 
 ## 1　原片、声音和倒推
 

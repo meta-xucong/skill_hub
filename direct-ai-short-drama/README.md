@@ -32,6 +32,19 @@ python -B scripts/install_codex.py
 
 > 用 $direct-ai-short-drama 继续这个制作。先查旧单和现有素材，只补缺镜。按本次授权完成原声、字幕和剪辑，余额不足停新单告诉我。
 
+## 开工检查
+
+从 2.1.0 起，完整制作使用 `init --full` 和[宿主联查](references/preflight.md)。代理会实测 OpenMontage 登录、连接、访问权限及项目回读，再用配套浏览器实际渲染一段带中文和声音的测试片。在付费阶段重新核对请求、报价和余额。检测不上传素材、不创建 Studio 制作、不发生成订单。
+
+只做本地工作时，可在项目创建前单独检查。以下示例分别检查基础环境与已配置的 Remotion 渲染环境。
+
+```shell
+python -B scripts/drama.py ../garden-demo preflight --scope plan
+python -B scripts/drama.py ../garden-demo preflight --scope render --motion ../drama-motion
+```
+
+`pass` 表示所选检查通过，`review` 表示仍有明确限制，`blocked` 返回退出码 2 并列出修复方向。离线示例只验证分镜编排。完整复测说明见[预检与测试](references/preflight.md#离线回归)。
+
 ## 按任务准备工具
 
 | 任务 | 需要准备 | 指南 |

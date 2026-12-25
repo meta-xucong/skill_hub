@@ -50,9 +50,15 @@ node "$HOME\.agents\skills\motion-atlas\scripts\search.mjs" --query "数字滚�
 复杂动效在新项目副本的 index.jsx 中按帧编写，遵循当前 Remotion 技能。跟踪屏幕四角，手指遮罩放回前景。按屏幕点击、语言重音和碰拳接触帧验收。内置模板的字幕、剪点和动效由 motion/edit.json 数据驱动。希望逐个手柄编辑时拆成单独 JSX 节点。修改时间线后同步字幕和总混，再验。公用素材用 staticFile 加载，依赖采用锁文件。
 
 ```powershell
-Set-Location "$p\edits\v01\motion"
+Set-Location -LiteralPath "$p\edits\v01\motion"
 npm ci --ignore-scripts --no-fund --no-audit
+if ($LASTEXITCODE) { throw '锁文件或依赖安装异常' }
+node .\node_modules\@remotion\cli\remotion-cli.js browser ensure
+if ($LASTEXITCODE) { throw '浏览器未就绪' }
+python -B $d $p preflight --scope render --motion $PWD.Path
+if ($LASTEXITCODE) { throw '按预检结果修复后重跑' }
 npm run render
+if ($LASTEXITCODE) { throw '渲染未完成，核对日志和已有输出' }
 python -B $d $p verify v01 edits/v01/motion.mp4
 ```
 

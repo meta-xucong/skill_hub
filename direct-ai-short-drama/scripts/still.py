@@ -35,8 +35,9 @@ def api(root,version,k,tool,ack=None):
           "--prompt",args["prompt"],"--no-augment","--out",item["destination"]]
     for img in paths:cmd+=["--image",img]
     request=item["approval_needed_for_cli"]
+    env={k:v for k,v in os.environ.items() if k not in ("WOKEY_API_KEY","OPENAI_API_KEY")}
     if ack is None:
-        result=subprocess.run(cmd+["--dry-run"],capture_output=True)
+        result=subprocess.run(cmd+["--dry-run"],capture_output=True,env=env)
         insist(result.returncode==0,"CLI 预检未通过，请检查当前 imagegen 规格")
         return dict(dry_run=True,model="gpt-image-2",references=len(paths),size=size,request=request,api_call=False)
     insist(ack==request and os.environ.get("OPENAI_API_KEY"),"缺已确认的请求指纹或安全配置")
@@ -44,9 +45,14 @@ def api(root,version,k,tool,ack=None):
         insist(task(root,version,k)==item,"输入变化，重核首帧")
         path=root/"private"/("image-"+request+".json")
         insist(not path.exists(),"相同图像请求已登记，先核对旧任务")
+        from preflight import before_charge
+        from probe_services import image_access
+        before_charge(root,"api")
+        image_access()
         entry=dict(shot=k,request=request,at=now(),phase="unknown")
         save(path,entry)
-        result=subprocess.run(cmd,capture_output=True,env={**os.environ,"OPENAI_MAX_RETRIES":"0"})
+        env.update(OPENAI_API_KEY=os.environ["OPENAI_API_KEY"].strip(),OPENAI_MAX_RETRIES="0")
+        result=subprocess.run(cmd,capture_output=True,env=env)
         dest=Path(item["destination"])
         insist(result.returncode==0 and dest.exists(),"生成返回异常或结果未到，先核原单，不自动重发")
         entry.update(phase="retrieved",sha256=sha(dest))

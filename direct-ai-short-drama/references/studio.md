@@ -4,6 +4,8 @@
 
 ## 建立或接回制作
 
+先按 [宿主联查](preflight.md) 确认登录和当前制作。将核对过的制作 ID 单独保存到 `private/studio.json` 的 `projectId` 字段。新建前只查列表，禁止为了测试建立空项目。新建后用实际 ID 复查，发布后继续执行下方逐镜回读。
+
 1. 首次设置按 `setup_guide`。工作先用 `load` 顺序读取 `studio:bootstrap`、`studio:orchestration`，再读 `skill:production.scene-plan` 及其 `resource=references/scene-format.md`，按需加载 film 指南。检查账户、设备、权限、处理风格、用户选择和资金来源。只做核查用 `production list/read`，不启动运行。
 2. 续做按本地保存的 projectId 调 `production read`。无 ID 先按片名 `list`，对照输入和已交付物。新片才 `production create` 一次，写稳定 requestId、title、intent 和 scope。多镜头用 kind=film，按任务设 music 和 narration。用户授权的预算和自主模式按原意传入。保存返回的项目 ID、revision，断线重开原项目。
 3. 用已保存的用户输入或答复的 continuationId 发起 `production begin`，传 projectId、producerId 和稳定 requestId。使用返回的 access 执行写入。新指令用 `production_input` 保留原意，传 clientSubmissionId、text、attachmentIds 和需要的目标。不要伪造授权或答复。把项目关联、请求号、jobId、artifactId、revision 记在本地 `private/`，不把 access、令牌或整包返回数据放进工程交付。

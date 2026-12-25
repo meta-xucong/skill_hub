@@ -3,7 +3,7 @@ import argparse, sys, csv, shutil, subprocess, re, time
 from pathlib import Path
 from project import state, load, read, save, safeid, rev, text1, lock, local, media, sha, insist, file, HERE,HOME, fingerprint
 from local_media import report, cli, main_stream,streams,ratio
-import source,board,takes,cut,slate,still
+import source,board,takes,cut,slate,still,preflight
 
 def summarize(root):
     meta=state(root)
@@ -24,7 +24,7 @@ def summarize(root):
     elif not facts["edits"]:nextstep="按原片入出点编写剪辑表"
     elif not facts["delivery"]:nextstep="核对当前剪辑、最终渲染、看听后打包"
     else:nextstep="已有交付，核对版本与用户最新要求"
-    return dict(title=meta["title"],files=facts,shots=current,open_orders=openjobs,freeze=freezes,
+    return dict(title=meta["title"],preflight=preflight.summary(root),files=facts,shots=current,open_orders=openjobs,freeze=freezes,
                 reported_usd=result and result["settled_known"],unpriced=result and result["unsettled_or_unreported"],local_hint=nextstep)
 
 def reverse(root,version,src):
@@ -91,6 +91,9 @@ def main():
         for k in fields.split():c.add_argument(k)
         return c
     q=action("init","title");q.add_argument("--ratio",default="16:9")
+    q.add_argument("--full",action="store_true",help="完整制作，启用付费前的环境与制作绑定检查")
+    preflight.options(action("preflight"))
+    action("host-target")
     action("status")
     action("import","source key")
     q=action("analyse","video version");q.add_argument("--threshold",type=float,default=.18);q.add_argument("--asr",action="store_true");q.add_argument("--model",type=Path);q.add_argument("--cuts",type=Path)
@@ -115,13 +118,25 @@ def main():
     args=par.parse_args()
     root=args.root.resolve()
     cmd=args.cmd
+    if cmd=="preflight":
+        r=preflight.run(root,args,sys.stdin if args.host_stdin else None)
+        report(r)
+        return 2 if r["blocked"] else 0
     if cmd=="init":
         from project import init
+        preflight.storage(root,0.001)
         r=init(root,args.title,args.ratio)
+        if args.full:
+            save(root/"project.json",dict(state(root),full=True),True)
+            r["next"]="完整制作已启用。先按 references/preflight.md 运行宿主检测与 preflight --record"
+            r["localId"]=state(root)["localId"]
     elif cmd=="compare":r=board.inspect_board(args.snapshot,args.plan)
     else:
         state(root)
         if cmd=="status":r=summarize(root)
+        elif cmd=="host-target":
+            from probe_services import binding
+            r=dict(localId=state(root)["localId"],projectId=binding(root))
         elif cmd=="import":
             f=source.acquire(root,args.source,args.key)
             r={"path":f.relative_to(root).as_posix(),"sha256":sha(f)}

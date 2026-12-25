@@ -64,8 +64,8 @@ def items(x):
     insist(isinstance(r,list),"列表不可用")
     return r
 
-def price(ratio,seconds,resolution):
-    doc=call(BASE+"/models")
+def price(ratio,seconds,resolution,doc=None):
+    if doc is None:doc=call(BASE+"/models")
     m=next((x for x in items(doc) if x["id"]==MODEL),{})
     insist(MODE in m.get("generation_modes",[]) and ratio in m.get("supported_aspect_ratios",[]) and
         resolution in m["supported_resolutions"] and BASE in m["endpoints"],"当前接口或规格不支持")
@@ -125,8 +125,26 @@ def sync(root,j):
     save(root/"plan.json",p,replace=True)
     return pub
 
+def funds(cost):
+    """Read-only. A key limit alone does not establish the wallet balance."""
+    for endpoint,key in [("/v1/dashboard/balance","availableUsd"),("/v1/key","limit_remaining")]:
+        try:
+            data=call(endpoint)
+        except ValueError as exc:
+            if str(exc) in ("HTTP_404","HTTP_405") and key=="limit_remaining":
+                return "limit_unreported"
+            raise
+        insist(isinstance(data,dict) and "error" not in data,"BALANCE_UNVERIFIED")
+        if data.get(key) is None:
+            insist(key=="limit_remaining","BALANCE_UNVERIFIED")
+            return "limit_unreported"
+        insist(money(data[key])>=cost,"BALANCE_INSUFFICIENT")
+    return "verified"
+
 def submit(root,k,attempt,ack,budget):
     with lock(root):
+        from preflight import before_charge
+        before_charge(root,"wokey")
         private,receipt,out=paths(root,attempt)
         p,r,f,image,fp=prepare(root,k)
         insist(not any(z.exists() for z in (private,receipt,out)) and fp==ack,"原单已存在或与核过的最终请求不符")
@@ -142,13 +160,7 @@ def submit(root,k,attempt,ack,budget):
         q=price(p["ratio"],int(f["duration_seconds"]),p["resolution"])
         cost=money(q["usd"])
         insist(cost+billed<=money(budget),"超过此次项目总上限")
-        for endpoint,key in [("/v1/dashboard/balance","availableUsd"),("/v1/key","limit_remaining")]:
-            try:
-                balance=call(endpoint)
-            except ValueError as e:
-                if str(e) in ("HTTP_404","HTTP_405"):continue
-                raise
-            if balance.get(key) is not None: insist(money(balance[key])>=cost,"BALANCE_INSUFFICIENT")
+        funds(cost)
         recent=items(call(BASE+"?limit=20"))
         insist(not any(a.get("idempotency_key")=="drama2-"+fp or a.get("prompt")==f["prompt"] for a in recent),
                "近期同输入或提示，先复核原单")
