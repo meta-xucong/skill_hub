@@ -1,0 +1,52 @@
+# AI 短剧导演与制作
+
+`direct-ai-short-drama` 从一条参考片出发，拆解镜头和声音，用自己的角色重新编排故事。可以只做分镜、续拍缺失的镜头，或在保留画面的情况下精修一句对白。
+
+## 先试一个不花钱的示例
+
+进入仓库里的 `direct-ai-short-drama` 目录，用 Python 3.10 或更新版本执行以下命令。示例只用标准库，不需要密钥、视频、FFmpeg 或联网。
+
+```shell
+python -B examples/offline_demo.py
+```
+
+看到 `PASS | 1 scene | 2 shots | 2 image drafts | 0 orders | Studio not published` 即表示本地编排通过。默认用临时目录。想实际打开剧本和分镜，指定一个尚不存在的目录。
+
+```shell
+python -B examples/offline_demo.py --out ../garden-demo
+```
+
+打开 `../garden-demo/boards/board01/SCENE_PLAN.md`。示例中，一只嘴硬的小狗说自己不冷，猫把围巾推给它，说“那就借给风吧”。两段台词分别落在 SH-01 和 SH-02。目录内还有剧本、两个首帧提示和 OpenMontage 的待提交参数。`review.json` 中有待核对的首帧和服务配置，这是预期结果。
+
+## 使用方式
+
+支持仓库格式的代理可直接加载 [SKILL.md](SKILL.md)。Codex 使用下面的安装命令。它按 Codex 规范把展示名、版本等附加字段放入 metadata，并把运行文件复制到用户技能目录。已存在同名技能时会停止，不覆盖旧版。
+
+```shell
+python -B scripts/install_codex.py
+```
+
+默认位置为 `$CODEX_HOME/skills`，没有设置 CODEX_HOME 时使用 `~/.codex/skills`。可通过 `--skills-dir` 指定其他父目录。新会话里可直接提出任务。
+
+> 用 $direct-ai-short-drama 分析我提供的参考片，找出笑点落在哪几帧。按我的角色图改编成双人短剧，先到分镜为止，不调用收费服务。
+
+> 用 $direct-ai-short-drama 继续这个制作。先查旧单和现有素材，只补缺镜。按本次授权完成原声、字幕和剪辑，余额不足停新单告诉我。
+
+## 按任务准备工具
+
+| 任务 | 需要准备 | 指南 |
+|---|---|---|
+| 原片理解与导演稿 | 已获授权的原片、FFmpeg 和 ffprobe。公开分享页按需安装 requests 或 yt-dlp | [执行手册](references/run.md) · [导演与角色](references/directing.md) |
+| 听写与精修 | NumPy、本地 SenseVoice 模型与 sherpa-onnx。调整音高和时值时还需 praat-parselmouth | [声音与剪辑](references/finish.md) |
+| OpenMontage 编排 | 代理连接已获授权的 OpenMontage Studio | [编排与回读](references/studio.md) |
+| 生成及验收首帧 | 已授权的图像工具。显式选择 GPT Image 2 API 时使用官方 imagegen 命令行脚本 | [参考图与首帧](references/run.md) |
+| 视频生成 | 按项目选择 Studio 或已授权的 Wokey 单图 Grok 视频接口。可接本机 grok-video-prompt-compiler 做单镜检查 | [拍摄与故障处理](references/shoot.md) |
+| 剪辑、动效及交付 | FFmpeg、ffprobe。Remotion 需兼容的 Node.js、npm、Chromium 和中文字体，项目自带依赖锁 | [剪辑与渲染](references/finish.md) · [交付检查](references/post.md) |
+
+## 本地命令与边界
+
+- `python -B scripts/drama.py -h` 列出命令。用 `python -B scripts/drama.py 项目目录 status` 恢复进度。只读复查可直接使用 [三个检查工具](references/tools.md)。
+- [拍摄示例](references/sample-plan.json) 和 [剪辑示例](references/sample-edit.json) 展示数据结构。拍摄示例可以直接生成本地计划。剪辑需要先填入自己的已验收回片，并按实际入出点改表。
+- `studio` 输出待提交参数，实际发布、绑定和回读由代理通过连接器完成。离线示例不创建远端项目。首帧身份、台词表演、音效落点仍需看听确认。
+- `submit` 和 `image --explicit-api-request` 可产生真实费用。`quote` 仅查询公开规格。中断后先使用 `poll` 查询原单，不要直接重发。涉及 Studio 生成时按其预算、账户与权限执行。
+- 项目放在代码目录外。凭据用安全环境或服务连接提供，不写入计划、提示、回单和版本库。请勿提交未获许可的原片、角色图、声音、订单记录或环境文件。

@@ -1,0 +1,7 @@
+{
+  "name":"drama-motion-edit",
+  "version":"2.0.0",
+  "private":true,
+  "dependencies":{"@remotion/cli":"4.0.551","@remotion/media":"4.0.551","remotion":"4.0.551","react":"19.3.1","react-dom":"19.3.1"},
+  "scripts":{"dev":"remotion studio index.jsx --no-open","render":"remotion render index.jsx Drama ../motion.mp4 --codec=h264 --audio-codec=aac --crf=16 --concurrency=2"}
+}

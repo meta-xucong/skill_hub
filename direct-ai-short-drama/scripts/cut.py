@@ -1,0 +1,185 @@
+"""Reproducible CFR edit, separate PCM master, SRT, Remotion data and local delivery."""
+import json, csv, shutil, subprocess, sys, math, zipfile, os, hashlib
+from pathlib import Path
+from local_media import run, streams, main_stream, ratio, sha
+from project import media, load, save, safeid, rev, local, text1, insist, HOME, HERE, file
+from slate import audit
+
+def integer(x):
+    insist(type(x)==int and x>=0,"帧以非负整数计")
+    return x
+def db(v):
+    v=float(v)
+    insist(-100<=v<=24,"检查增益")
+    return v
+def stamp(t):
+    return f"{t//3600000:02}:{t//60000%60:02}:{t//1000%60:02},{t%1000:03}"
+def ff(out,*args):
+    run("ffmpeg","-hide_banner","-nostdin","-xerror","-v","error","-n",*args,out)
+def input_args(src):
+    return ["-protocol_whitelist","file,pipe","-i",src]
+def checkfilm(video,tl,srt,report,base=None):
+    a=load(tl)
+    cmd=[sys.executable,"-B",str(HERE/"filmcheck.py"),str(video),"--timeline",str(tl),"--fps",str(a["rate"]),
+        "--size",f'{a["width"]}x{a["height"]}',"--frames",str(a["frames"]),"--out",str(report)]
+    if srt:cmd.extend(["--srt",str(srt)])
+    if base:cmd.extend(["--same-picture",str(base)])
+    c=subprocess.run(cmd,capture_output=True)
+    insist(c.returncode in (0,1),c.stderr.decode("utf8","replace")[-450:])
+    return load(report)["technical_result"]
+
+def build(root,version,edl):
+    data=load(edl)
+    p=load(root/"plan.json")
+    results=audit(root/"plan.json")
+    refs={s["id"]:s for s in p["shots"]}
+    take={a["attempt"]:a for a in p.get("orders",[])}
+    approved={}
+    for x in results["shots"]:
+        if x["result"]=="reuse":
+            approved[x["id"]]=take[x["selected"]] if x.get("selected") else refs[x["id"]]
+    w,h=integer(data["width"]),integer(data["height"])
+    fps=integer(data["fps"])
+    insist(w*h>0 and w%2==h%2==0 and 1<=fps<=120,"检查尺寸和帧率")
+    insist(abs(w/h/float(ratio(p["ratio"]))-1)<.01,"成片画幅与项目不符")
+    insist(data["clips"],"缺剪辑区间")
+    folder=rev(root,"edits",version)
+    motion=folder/"motion"
+    public=motion/"public"
+    public.mkdir(parents=True)
+    shutil.copyfile(HOME/"assets"/"index.jsx",motion/"index.jsx")
+    shutil.copyfile(HOME/"assets"/"package.json",motion/"package.json")
+    shutil.copyfile(HOME/"assets"/"package-lock.json",motion/"package-lock.json")
+    timeline=dict(rate=fps,width=w,height=h,cuts=[],events=data.get("events",[]),dialogue=data.get("dialogue",[]))
+    save(folder/"edit.json",data)
+    ranges=[]
+    cursor=0
+    args=[]
+    af=[]
+    vf=[]
+    master=data.get("master")
+    for i,clip in enumerate(data["clips"]):
+        name=safeid(clip["id"])
+        insist(name in approved,name+" 不是已验收回片")
+        chosen=approved[name]
+        source=media(root,chosen["file"])
+        v=main_stream(streams(source),"video")
+        rate=ratio(v["avg_frame_rate"])
+        insist(rate==ratio(v["r_frame_rate"]) and v.get("nb_frames"),"先将变帧率或缺少帧信息的素材按时间戳转为已验的恒帧率中间片")
+        lo,hi=map(integer,[clip["in"],clip["out"]])
+        insist(lo<hi<=int(v["nb_frames"]),name+" 入出帧错误")
+        hold=integer(clip.get("freeze_frames",0))
+        insist(not hold or hi==lo+1,"定格只选一帧")
+        n=hold or round((hi-lo)*fps/rate)
+        insist(n>0,"片段过短")
+        c=clip.get("fit","contain")
+        insist(c in ("contain","cover"),"fit 使用 contain 或 cover")
+        scale=(f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+            if c=="contain" else f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}")
+        fname=f"c{i:03}.mp4"
+        chain=(f"trim=start_frame={lo}:end_frame={hi},setpts=PTS-STARTPTS,{scale},setsar=1,"
+               f"tpad=stop_mode=clone:stop_duration={n/fps+1:.6f},fps={fps},trim=end_frame={n},setpts=N/({fps}*TB)")
+        ff(public/fname,*input_args(source),"-map",f'0:{v["index"]}',"-an","-vf",chain,
+           "-c:v","libx264","-preset","veryfast","-crf","15","-pix_fmt","yuv420p","-movflags","+faststart")
+        insist(int(main_stream(streams(public/fname),"video")["nb_frames"])==n,"中间片帧数异常")
+        row=dict(id=name,src=fname,start=cursor,stop=cursor+n,source_in=lo,source_out=hi,source_sha256=chosen["sha256"],
+                 source_rate=str(rate),freeze_frames=hold)
+        timeline["cuts"].append(row)
+        begin=round(48000*cursor/fps)
+        cursor+=n
+        samples=round(48000*cursor/fps)-begin
+        if not master:
+            if hold or clip.get("mute"):
+                af.append(f"anullsrc=r=48000:cl=stereo,atrim=end_sample={samples}[a{i}]")
+            else:
+                audio=main_stream(streams(source),"audio")
+                insist(audio,name+" 缺原声，明确 mute 或使用外部总混")
+                j=sum(str(x)=="-i" for x in args)
+                args+=input_args(source)
+                offset=float(audio.get("start_time",0))-float(v.get("start_time",0))
+                st=round(48000*(float(lo/rate)-offset))+int(clip.get("audio_shift_samples",0))
+                af.append(f'[{j}:{audio["index"]}]aresample=48000,aformat=channel_layouts=stereo,atrim=start_sample={max(0,st)},asetpts=PTS-STARTPTS,adelay={max(0,-st)}S:all=1,volume={db(clip.get("gain",0))}dB,apad=whole_len={samples},atrim=end_sample={samples}[a{i}]')
+        ranges.append("file '"+fname+"'")
+    timeline["frames"]=cursor
+    samples=round(48000*cursor/fps)
+    if master:
+        src=media(root,master)
+        info=main_stream(streams(src),"audio")
+        insist(info and abs(float(info["duration"])*48000-samples)<=max(1,48000/fps),"外部母带与画面时长相差过大")
+        args+=input_args(src)
+        af.append(f"[0:a:0]aresample=48000,aformat=channel_layouts=stereo,apad=whole_len={samples},atrim=end_sample={samples}[base]")
+    else:
+        af.append("".join(f"[a{i}]" for i in range(len(ranges)))+f"concat=n={len(ranges)}:v=0:a=1[base]")
+    extra=data.get("layers",[])
+    for i,m in enumerate(extra):
+        j=sum(str(x)=="-i" for x in args)
+        args+=input_args(media(root,m["file"]))
+        at=round(integer(m["frame"])*48000/fps)-integer(m.get("trim_samples",0))
+        insist(at<samples,"音效超出片尾")
+        af.append(f"[{j}:a:0]aresample=48000,aformat=channel_layouts=stereo,volume={db(m['gain'])}dB,atrim=start_sample={max(0,-at)},asetpts=PTS-STARTPTS,adelay={max(at,0)}S:all=1[e{i}]")
+    af.append("[base]"+"".join(f"[e{i}]" for i in range(len(extra)))+
+              f"amix=inputs={len(extra)+1}:duration=first:normalize=0,volume={db(data.get('gain',0))}dB[mix]")
+    ff(public/"master.wav",*args,"-filter_complex",";".join(af),"-map","[mix]","-ar",48000,"-ac",2,"-c:a","pcm_s24le")
+    save(public/"concat.txt","\n".join(ranges)+"\n")
+    ff(folder/"silent.mp4","-protocol_whitelist","file,pipe","-f","concat","-safe",1,"-i",public/"concat.txt","-an","-c:v","copy")
+    subs=[]; captions=[]; last=0
+    for i,line in enumerate(timeline["dialogue"],1):
+        a,b=map(integer,line[:2])
+        insist(last<=a<b<=cursor,"字幕冲突或越界")
+        last=b
+        a,b=round(1000*a/fps),round(1000*b/fps)
+        label=text1(line[2])
+        subs.append(f"{i}\n{stamp(a)} --> {stamp(b)}\n{label}\n")
+        captions.append(dict(text=label,startMs=a,endMs=b,timestampMs=None,confidence=None))
+    for event in timeline["events"]:
+        insist(integer(event[1])<cursor,"动作标记越界")
+    for fx in data.get("fx",[]):
+        insist(fx["type"] in ("number","spark","card") and integer(fx["at"])<cursor and integer(fx["frames"])>0
+               and fx["at"]+fx["frames"]<=cursor,"动效类型或区间错误")
+        insist(0<=fx["x"]<=1 and 0<=fx["y"]<=1,"动效中心需为归一化坐标")
+    srt=save(folder/"film.srt","\n".join(subs)) if subs else None
+    tl=save(folder/"timeline.json",timeline)
+    save(motion/"edit.json",dict(**timeline,fx=data.get("fx",[]),captions=captions))
+    target=folder/"film.mp4"
+    ff(target,*input_args(folder/"silent.mp4"),*input_args(public/"master.wav"),"-map","0:v:0","-map","1:a:0",
+       "-c:v","copy","-c:a","aac","-b:a","256k","-movflags","+faststart")
+    status=checkfilm(target,tl,srt,folder/"technical.json")
+    return dict(technical=status,frames=cursor,folder=str(folder),preview="film.mp4 仅外置字幕、无动效。含动效请输出 motion 成片",audio="master.wav")
+
+def verify(root,v,rendered,base=None):
+    folder=local(root,"edits/"+safeid(v))
+    srt=folder/"film.srt"
+    path=media(root,rendered)
+    report=folder/(safeid(path.stem)+".qa.json")
+    return dict(technical=checkfilm(path,folder/"timeline.json",srt if srt.exists() else None,report,base),report=str(report))
+
+def deliver(root,v,label,rendered,note):
+    folder=local(root,"edits/"+safeid(v))
+    video=media(root,rendered)
+    report=folder/(safeid(video.stem)+".qa.json")
+    if not report.exists() and video==folder/"film.mp4":report=folder/"technical.json"
+    q=load(report)
+    insist(q["sha256"]==sha(video) and q["technical_result"]=="pass","验收对象不一致或技术检查未通过")
+    insist(not load(folder/"motion/edit.json").get("fx") or video!=folder/"film.mp4","有动效，请验收并选用渲染版")
+    note=text1(note)
+    srt=folder/"film.srt"
+    approval=audit(root/"plan.json")
+    dest=rev(root,"delivery",label)
+    result=checkfilm(video,folder/"timeline.json",srt if srt.exists() else None,dest/"qa.json")
+    insist(result=="pass","最终复核未通过")
+    shutil.copyfile(video,dest/"film.mp4")
+    if srt.exists():shutil.copyfile(srt,dest/"film.srt")
+    save(dest/"review.txt",note+"\n")
+    save(dest/"cost.json",{k:approval[k] for k in ("currency","settled_known","unsettled_or_unreported","freeze")})
+    items=[Path(n) for n in ["timeline.json","motion/index.jsx","motion/package.json","motion/package-lock.json","motion/edit.json","motion/public/master.wav"]]
+    items.extend(Path("motion/public")/i["src"] for i in load(folder/"timeline.json")["cuts"])
+    pack=dest/"edit.zip"
+    with zipfile.ZipFile(pack,"x",zipfile.ZIP_DEFLATED,compresslevel=2) as z:
+        for rel in items:
+            insist(rel.as_posix() in ("timeline.json","motion/index.jsx","motion/package.json","motion/package-lock.json","motion/edit.json","motion/public/master.wav") or
+                   __import__("re").fullmatch("motion/public/c[0-9]+[.]mp4",rel.as_posix()),"归档路径不在许可清单")
+            z.write(media(folder,rel),rel.as_posix())
+    with zipfile.ZipFile(pack) as z:
+        insist(z.testzip() is None and len(z.namelist())==len(items),"压缩包校验失败")
+    save(dest/"sha256.json",{f.name:sha(f) for f in dest.iterdir() if f.is_file()})
+    return {"delivery":str(dest),"editable":"标准化分镜、中间片、总混、字幕与动效，原回片和私有订单留在本项目"}
