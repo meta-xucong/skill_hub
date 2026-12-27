@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import dialogue
 from local_media import cli, file, main_stream, probe, ratio, report, sha, streams
 
 
@@ -38,7 +39,7 @@ def fingerprint(value):
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def draft(plan, shot, warn):
+def draft(plan, shot, warn, voice=None, block=None):
     cast = plan.get("cast",{})
     people = shot.get("people",[])
     insist(isinstance(people,list) and len(set(people)) == len(people), "people 需为不重复的角色列表")
@@ -46,24 +47,17 @@ def draft(plan, shot, warn):
     if people:
         text.append("出镜安排。" + "　".join(f"{p}，{record(cast,p)}" for p in people))
     text.extend([record(shot,"start"),record(shot,"action")])
-    spoken = []
-    for line in shot.get("lines",[]):
+    for i,line in enumerate(shot.get("lines",[])):
         who = record(line,"who")
         off = line.get("off",False)
         insist(isinstance(off,bool), "off 应为布尔值")
         insist(who in people or off, f"{who} 未列为出镜者，画外音请标 off")
-        cue = line.get("cue","")
-        if not cue:
-            warn.append(f"{who} 的台词未交代情绪或重音，确认是否影响台词落点")
+        cue = dialogue.directions(voice,i) if voice else line.get("cue","")
         kind = "画外，"+record(cast,who) if off else "开口"
-        text.append(f"{who}{kind}。{cue}「{record(line,'say')}」"+line.get("reaction",""))
-        spoken.append(who)
-    if len(spoken)>=3 and len(set(spoken))>1:
-        warn.append("多人连续三次以上接话，试一问一答，给后一句备单人反打")
-    if len(people)>1 and spoken and not any(l.get("reaction") for l in shot["lines"]):
-        warn.append("有对白的多人镜头未写听者反应，复核错嘴风险")
-    if shot.get("rehearsal_s") is not None and money(shot["rehearsal_s"])>money(shot["seconds"]):
-        warn.append("实测对白长于申请时长，先拆分或改时长，勿截掉尾字")
+        reaction=line.get("reaction") or (line.get("beats") or [{}])[-1].get("reaction","")
+        instruction=f"{who}{kind}。{cue}「{record(line,'say')}」"+reaction
+        text.append(instruction)
+        if block is not None:block.append(instruction)
     text.extend([record(shot,"end"),shot.get("sound",plan.get("sound",""))])
     return "\n".join(t.strip() for t in text if t.strip())
 
@@ -83,10 +77,10 @@ def inspect_take(root, obj):
     return digest
 
 
-def audit(path):
+def audit(path, plan=None):
     path = file(path)
     root = path.parent
-    plan = json.loads(path.read_text(encoding="utf-8-sig"))
+    if plan is None:plan = json.loads(path.read_text(encoding="utf-8-sig"))
     shots = plan["shots"]
     insist(isinstance(shots,list) and shots,"没有镜头，请先写分镜")
     ar = ratio(plan["ratio"])
@@ -144,6 +138,12 @@ def audit(path):
                 insist(len(matches)==1,f"{tag} 有多条已通过回片或选择有误，用 use_attempt 选择一条")
                 source=matches[0]
                 row["selected"]=source["attempt"]
+                if source.get("voice_plan_sha256"):
+                    proof=source.get("listening") or {}
+                    if (proof.get("plan_sha256")!=source["voice_plan_sha256"] or
+                        proof.get("take_sha256")!=source.get("sha256") or proof.get("attempt")!=row["selected"]
+                        or proof.get("ready_for_review") is not True or not proof.get("beats") or proof.get("holds")):
+                        hold.append("缺本次原声听审通过记录，恢复对应回单")
             try:
                 row["take_sha256"]=inspect_take(root,source)
             except (OSError,ValueError) as err:
@@ -154,7 +154,18 @@ def audit(path):
             seconds = money(s["seconds"])
             insist(seconds>0,f"{tag} 申请时长须大于零")
             row["seconds"]=str(seconds.normalize()) if seconds%1 else str(int(seconds))
-            row["draft"]=draft(plan,s,warn)
+            voice=dialogue.plan(s)
+            if voice:
+                row["dialogue"]=voice
+                hold.extend(voice["timing"]["holds"])
+            block=[]
+            row["draft"]=draft(plan,s,warn,voice,block)
+            actual,stamp,issues=dialogue.final_text(s,row["draft"],"\n".join(block),voice)
+            row.update(send_prompt=actual,prompt_sha256=stamp)
+            hold.extend(issues)
+            row["prompt_issues"]=issues
+            if plan.get("provider",{}).get("max_prompt_bytes") is not None and len(actual.encode("utf8"))>int(plan["provider"]["max_prompt_bytes"]):
+                hold.append("实际送拍正文超过已声明的接口字节上限")
             parent=s.get("after")
             if parent:
                 insist(parent in states,f"{tag} 依赖 {parent}，请先列出上游镜头")
@@ -181,7 +192,7 @@ def audit(path):
             else:
                 insist(not s.get("image"),f"{tag} 文生视频模式仍带图，请核实用户意图")
             key = fingerprint([mode,plan.get("route"),plan.get("model"),plan.get("resolution"),
-                               str(ar),row["seconds"],row["draft"],row.get("image_sha256"),s.get("options",{})])
+                               str(ar),row["seconds"],row["send_prompt"],row.get("image_sha256"),s.get("options",{})])
             row["fingerprint"]=key
             if not all(plan.get(k) for k in ("route","model","resolution")):
                 hold.append("待核对当前入口、模型和分辨率")
@@ -219,7 +230,7 @@ def main():
         dest.mkdir(exist_ok=False)
         for i,row in enumerate(data["shots"],1):
             if row.get("draft"):
-                (dest/f"{i:03}-{row['id']}.txt").write_text(row["draft"]+"\n",encoding="utf8")
+                (dest/f"{i:03}-{row['id']}.txt").write_bytes(row["send_prompt"].encode("utf8"))
         report(data,dest/"review.json")
     else:
         report(data)

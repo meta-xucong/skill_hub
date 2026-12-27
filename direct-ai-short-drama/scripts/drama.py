@@ -3,7 +3,7 @@ import argparse, sys, csv, shutil, subprocess, re, time
 from pathlib import Path
 from project import state, load, read, save, safeid, rev, text1, lock, local, media, sha, insist, file, HERE,HOME, fingerprint
 from local_media import report, cli, main_stream,streams,ratio
-import source,board,takes,cut,slate,still,preflight
+import source,board,takes,cut,slate,still,preflight,dialogue_qa
 
 def summarize(root):
     meta=state(root)
@@ -71,16 +71,20 @@ def approve(root,k,path,digest,note,provider,frame):
         save(root/"plan.json",p,True)
         return {"shot":k,"image_sha256":digest,"evidence":s["image_provenance"]}
 
-def studio(root,version,old_sha):
+def studio(root,version,old_sha,script=False):
     folder=local(root,"boards/"+safeid(version))
-    path=folder/"SCENE_PLAN.md"
-    insist(sha(path)==load(folder/"tasks.json")["board_sha256"],"计划已修改，核对后生成新修订")
+    path=folder/("SCRIPT.md" if script else "SCENE_PLAN.md")
+    tasks=load(folder/"tasks.json")
+    if "author_sha256" in tasks:
+        insist(tasks["author_sha256"]==board.authorship(load(root/"plan.json")),"当前导演稿已经修改，重新生成板上剧本和分镜")
+    insist(not tasks.get("dialogue_holds"),"请先处理对白预演待审项再准备 Studio 文档")
+    insist(sha(path)==tasks.get("script_sha256" if script else "board_sha256"),"计划已修改，核对后生成新修订")
     insist(not old_sha or re.fullmatch(r"[0-9a-f]{64}",old_sha),"修订需原文 SHA256")
-    ref="project:scenes/SCENE_PLAN.md"
+    ref="project:scenes/"+path.name
     ops=[dict(action="write-source",reference=ref,text=read(path),expectedSha256=old_sha),
          dict(action="publish",reference=ref,publication={})]
     for op in ops:
-        save(folder/(op["action"]+".json"),dict(requestId="drama-"+fingerprint([state(root)["localId"],sha(path),version,op])[:32],operation=op))
+        save(folder/(("script-" if script else "")+op["action"]+".json"),dict(requestId="drama-"+fingerprint([state(root)["localId"],sha(path),version,op])[:32],operation=op))
     return dict(staged=True,published=False,next="使用当前 Studio 制作和运行授权，按序传 workspace。每次等待完成，读回镜号。")
 def main():
     par=argparse.ArgumentParser(description=__doc__)
@@ -102,7 +106,7 @@ def main():
     action("board","version")
     q=action("image","version shot");q.add_argument("--cli-dry",action="store_true");q.add_argument("--explicit-api-request")
     q.add_argument("--image-tool",type=Path,default=Path.home()/".codex/skills/.system/imagegen/scripts/image_gen.py")
-    action("studio","version").add_argument("--old-sha")
+    q=action("studio","version");q.add_argument("--old-sha");q.add_argument("--script",action="store_true")
     action("compare","snapshot").add_argument("--plan",type=Path)
     action("frame","video index dest")
     action("approve","shot image sha note provider").add_argument("--frame",type=int)
@@ -110,7 +114,12 @@ def main():
     action("quote","shot")
     q=action("submit","shot attempt");q.add_argument("--verified-request",required=True);q.add_argument("--authorized-total-usd",required=True)
     action("poll","attempt").add_argument("--wait",type=int,default=0)
-    action("review","attempt verdict sha note")
+    q=action("compare-takes","version")
+    q.add_argument("--part",action="append",nargs="+",required=True,metavar="FILE_OR_SECONDS",
+                   help="项目内媒体文件，后跟任意对起止秒数。重复 --part 比较不同演法或剪辑")
+    action("audition","attempt version")
+    action("check-voice","attempt sheet")
+    action("review","attempt verdict sha note").add_argument("--listening",type=Path)
     action("settle","attempt amount note").add_argument("--cleared",action="store_true")
     action("edit","version edl")
     action("verify","version video").add_argument("--before",type=Path)
@@ -149,7 +158,7 @@ def main():
             if args.cli_dry or args.explicit_api_request:
                 r=still.api(root,args.version,safeid(args.shot),args.image_tool,args.explicit_api_request)
             else:r=still.task(root,args.version,safeid(args.shot))
-        elif cmd=="studio":r=studio(root,args.version,args.old_sha)
+        elif cmd=="studio":r=studio(root,args.version,args.old_sha,args.script)
         elif cmd=="frame":r=source.take_frame(media(root,args.video),int(args.index),local(root,args.dest))
         elif cmd=="approve":r=approve(root,safeid(args.shot),args.image,args.sha,args.note,args.provider,args.frame)
         elif cmd=="compile":r=board.compiler(root,safeid(args.shot),rev(root,"reviews",args.version),args.compiler)
@@ -161,7 +170,16 @@ def main():
                 r=takes.poll(root,args.attempt)
                 if r["state"]!="pending" or time.monotonic()>=until:break
                 time.sleep(6)
-        elif cmd=="review":r=takes.review(root,args.attempt,args.verdict,args.note,args.sha)
+        elif cmd=="compare-takes":
+            from compare_takes import make
+            r=make(root,args.version,args.part)
+        elif cmd=="audition":r=dialogue_qa.audition(root,safeid(args.attempt),args.version)
+        elif cmd=="check-voice":
+            j=load(takes.paths(root,args.attempt)[0])
+            r=dialogue_qa.check(root,j,file(args.sheet))
+            report(r)
+            return 0 if r["ready_for_review"] else 1
+        elif cmd=="review":r=takes.review(root,args.attempt,args.verdict,args.note,args.sha,args.listening)
         elif cmd=="settle":r=takes.settle(root,args.attempt,args.amount,args.note,args.cleared)
         elif cmd=="edit":r=cut.build(root,args.version,file(args.edl))
         elif cmd=="verify":r=cut.verify(root,args.version,args.video,args.before)

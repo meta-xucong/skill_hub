@@ -2,6 +2,18 @@
 
 `direct-ai-short-drama` 从一条参考片出发，拆解镜头和声音，用自己的角色重新编排故事。可以只做分镜、续拍缺失的镜头，或在保留画面的情况下精修一句对白。
 
+## 2.3.0 的对白与审片
+
+可以直接从文字分镜或既有工程接手。先按人物关系、原词和参考表演决定怎样说，再按实际读时安排剪点。支持 [OpenMontage 剧本和分镜](references/studio.md) 分开编排。估计字速仅用于预排，原片和导出后的声音都要结合画面复核。
+
+有本地项目和真实素材时，用下面的命令在本地生成[原速对照页](references/dialogue.md)。每段可给出多对起止秒数，中间的停顿会保留。使用 FFmpeg 和 ffprobe，安装 NumPy 与 praat-parselmouth 后还能比较相对音高。输出放在项目的 `reviews/ab01`，只供内部审片。
+
+```shell
+python -B scripts/drama.py ../film compare-takes ab01 --part inputs/ref.mp4 1 3 3.5 5 --part takes/T01.mp4 0.3 2.2 2.6 4
+```
+
+需要单镜编译时，配套的 [Grok 编译器](../grok-video-prompt-compiler/README.md) 可以独立安装。`compile` 也接受 `--compiler` 指向其目录。
+
 ## 先试一个不花钱的示例
 
 进入仓库里的 `direct-ai-short-drama` 目录，用 Python 3.10 或更新版本执行以下命令。示例只用标准库，不需要密钥、视频、FFmpeg 或联网。

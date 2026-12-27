@@ -5,10 +5,18 @@ from itertools import groupby
 from pathlib import Path
 from project import rev, load, save, sha, media, text1, safeid, insist, state, fingerprint, file,read
 from slate import audit, record, money
+import dialogue
 
 def task_digest(p,k):
     s=next(i for i in p["shots"] if i["id"]==k)
     return fingerprint([p["ratio"],p.get("look"),p.get("cast"),p.get("references"),p.get("continuity"),s])
+
+def authorship(p):
+    # Billing and first-frame approvals are not revisions to Studio's script.
+    skip={"image","image_provenance","checked","approved_sha256","from_take_sha256","handoff","use_attempt","change"}
+    keys=("title","ratio","treatment","locked_to","locked_copy","throughline","performance","sound","look",
+          "deliverable","capability","scenes","risk","continuity","cast")
+    return fingerprint([{k:p.get(k) for k in keys},[{k:v for k,v in s.items() if k not in skip} for s in p["shots"]]])
 
 def fmt(t):
     return format(t.normalize(),"f")
@@ -44,14 +52,14 @@ def inspect_board(snapshot, source=None):
 
 def build(root,version):
     p=load(root/"plan.json")
-    check=audit(root/"plan.json")
+    check=audit(root/"plan.json",p)
     insist(p["ratio"]==state(root)["ratio"],"项目画幅和拍摄计划不符")
     title=text1(p["title"])
     through=text1(p["throughline"])
     story=load(root/"analysis"/safeid(p["analysis"])/"evidence.json") if p.get("analysis") else None
     refs=[dict(role=text1(r["role"]),image=r["image"],sha256=sha(media(root,r["image"]))) for r in p.get("references",[])]
     results={r["id"]:r for r in check["shots"]}
-    script=["# "+title,"",through,""]
+    script=[]
     cursor=D(0)
     ids=set()
     cards=[]
@@ -63,9 +71,9 @@ def build(root,version):
         lines=[text1(l["who"])+"「"+text1(l["say"])+"」" for l in s.get("lines",[])]
         parts=s.get("panels") or [dict(id=s["panel_id"],label=s["label"],seconds=s.get("edit_seconds",s["seconds"]))]
         spoken=[]
-        script+=["## "+k+" "+text1(s["label"]),text1(s["start"])+" → "+text1(s["action"])+" → "+text1(s["end"])]
-        script += [f"{line}　{l.get('cue','')} {l.get('reaction','')}" for l,line in zip(s.get("lines",[]),lines)]
-        script+=[""]
+        voice=results[k].get("dialogue")
+        if not voice and lines:
+            voice=dialogue.plan(dict(s,seconds=s.get("seconds",sum(float(u["seconds"]) for u in parts))))
         begin=cursor
         for sub in parts:
             sid=sub["id"]
@@ -78,9 +86,26 @@ def build(root,version):
             picture=text1(sub.get("picture") or " → ".join((s["start"],s["action"],s["end"])))
             method=sub.get("source",s.get("medium","supplied" if s["mode"]=="reuse" else "generated"))
             insist(method in ("authored","mixed","generated","supplied","stock"),"未识别素材类型")
+            # Studio keeps the audience words in Dialogue and the acting notes in Delivery.
+            intent=text1(sub.get("purpose") or s.get("purpose") or p["scenes"][scene]["purpose"])
+            script.extend([f"### B{len(cards)+1} — {text1(sub['label'])} — {fmt(cursor)}–{fmt(cursor+secs)}",
+                           "Purpose: "+intent])
+            sound=text1(s.get("sound") or p.get("sound") or "同期环境声")
+            if indexes:
+                script.append("Dialogue: "+" ".join(lines[i] for i in indexes))
+                cues=[]
+                for b in voice["beats"]:
+                    if b["line_index"] in indexes:
+                        when=(f"{float(begin)+b['start']:.2f}–{float(begin)+b['end']:.2f} 秒 "
+                              if "spoken_s" in b else "")
+                        cue="，".join(x.rstrip("。，") for x in [b.get("timing"),b["subtext"],b["delivery"],b["reaction"]] if x)
+                        if cue:cues.append(when+b["speaker"]+" "+text1(cue))
+                if cues:
+                    script.append("Delivery: "+"。".join(cues)+"。")
+            script.extend(["Screen intent: "+text1(sub.get("screen_intent") or s.get("screen_intent") or s["action"]),""])
             cards.append(dict(scene=scene,id=sid,k=k,label=text1(sub["label"]),start=fmt(cursor),end=fmt(cursor+secs),
                 line=" ".join(lines[i] for i in indexes),picture=picture,source=method,
-                camera=text1(sub.get("camera",s["camera"])),sound=text1(s.get("sound") or p.get("sound") or "同期环境声")))
+                camera=text1(sub.get("camera",s["camera"])),sound=sound))
             cursor+=secs
         insist(spoken==list(range(len(lines))),k+" 对白必须按顺序且只归属一次")
         if s["mode"]!="reuse":
@@ -130,48 +155,65 @@ def build(root,version):
     body.extend(["## Continuity","- "+text1(p["continuity"]),"","## Risks, assumptions, and blockers",
                  "- "+text1(p["risk"])])
     folder=rev(root,"boards",version)
-    save(folder/"SCRIPT.md","\n".join(script))
+    lead=["# Script — "+title,""]
+    if p.get("treatment"):lead+=["## Treatment","- primary: "+text1(p["treatment"]),""]
+    lead+=["## Runtime","- target: "+fmt(cursor)+" s"]
+    if any(s.get("lines") for s in p["shots"]):
+        lead.append("- mode: "+("locked" if p.get("locked_copy") else "dialogue"))
+        if p.get("performance") or p.get("sound"):
+            lead+=["","## Performance",text1(p.get("performance") or p.get("sound"))]
+    lead+=["","## Beats",""]
+    problems=[r["id"]+" "+x for r in check["shots"] if r.get("dialogue") for x in r["dialogue"]["timing"]["holds"]]
+    problems.extend(r["id"]+" "+x for r in check["shots"] for x in r.get("prompt_issues",[]))
+    if problems:script+=["## Notes"]+["- "+text1(x) for x in problems]
+    script_path=save(folder/"SCRIPT.md","\n".join(lead+script))
     board=save(folder/"SCENE_PLAN.md","\n".join(head+body)+"\n")
     save(folder/"BRIEF.md","# "+title+"\n\n"+through+"\n\n"+text1(p["continuity"])+"\n")
     save(folder/"tasks.json",dict(plan_sha256=sha(root/"plan.json"),board_sha256=sha(board),
-        evidence=story and story["sha256"],work=batches))
+        script_sha256=sha(script_path),author_sha256=authorship(p),dialogue_holds=problems,evidence=story and story["sha256"],work=batches))
     save(folder/"review.json",check)
     return dict(local_only=True,version=version,scenes=len(seen),panels=len(cards),batches=len(batches),
-        images=sum(bool(i["image_task"]) for i in batches),duration_s=fmt(cursor),freeze=check["freeze"])
+        images=sum(bool(i["image_task"]) for i in batches),duration_s=fmt(cursor),freeze=check["freeze"],dialogue_holds=problems,
+        dialogue_timing={s["id"]:s["dialogue"]["timing"] for s in check["shots"] if s.get("dialogue")})
 
 def compiler(root,k,out,plugin):
     p=load(root/"plan.json")
-    row=next((s for s in audit(root/"plan.json")["shots"] if s["id"]==k),{})
-    insist(row.get("result")=="candidate","先解决镜头待审项")
+    row=next((s for s in audit(root/"plan.json",p)["shots"] if s["id"]==k),{})
+    insist(row.get("result")=="candidate","先解决镜头待审项。"+"，".join(row.get("hold",[])+row.get("warnings",[])))
     s=next(s for s in p["shots"] if s["id"]==k)
     insist(s["mode"]=="first_frame","本适配器用于单张首帧")
     names=s.get("people",[])
     subject=" ".join([n+" "+p["cast"][n] for n in names]) or s["label"]
     guard=p["continuity"]
     lines=[]
-    for i,l in enumerate(s.get("lines",[])):
-        lines.append(dict(id="L"+str(i+1),speaker=l["who"],priority="critical",line=l["say"],language="native Mandarin Chinese",
-            source_evidence=s["label"],precondition=l.get("timing","按对白顺序"),subtext=l.get("subtext",l["cue"]),
-            vocal_delivery=l["cue"],facial_cues=[l.get("face","自然微表情")],listener_response=l.get("reaction","听者闭口"),
-            forbidden_readings=["串线或添加台词"]))
+    language=s.get("language") or p.get("language")
+    for b in row.get("dialogue",{}).get("beats",[]):
+        lines.append(dict(id=b["id"],speaker=b["speaker"],priority="critical" if b["key"] else "important",
+            line=b["line"],language=language or "the language of the original line",source_evidence=s["label"],
+            precondition=b["timing"],subtext=b["subtext"],
+            vocal_delivery=b["delivery"],facial_cues=[b["face"]] if b["face"] else (["画外声，画内人物不代说这句"] if b["off"] else []),
+            listener_response=b["reaction"],forbidden_readings=b["avoid"],
+            **{fld:b[fld] for fld in ("cps","pause_before_s","spoken_s") if fld in b}))
     sec=int(s["seconds"])
-    arc=dict(id="action",subject=subject,priority="critical",source_evidence=s["label"],start_state=s["start"],
-        turning_point=s["action"],end_state=s["end"],forbidden_readings=["slow motion"])
-    spec=dict(version=1,model=p["model"],duration_seconds=sec,ratio=p["ratio"],resolution=p["resolution"],
+    insist(sec==float(s["seconds"]),"此适配器的请求时长需为整秒，剪辑时间另计")
+    span=min(sec,dialogue.clock(s))
+    beats=s.get("beats") or []
+    insist(all(0<=float(t)<=span for t,_ in beats),"剧情动作超出入片窗口")
+    pacing=dict(mode="real_time",beats=[dict(time_seconds=t,event=e) for t,e in beats]) if beats else {}
+    spec=dict(version=1,model=p["model"],duration_seconds=sec,edit_seconds=span,ratio=p["ratio"],resolution=p["resolution"],
         actor_count=len(names),scene_count=1,subject=subject,scene=p["look"]+" "+s["label"],
         reference=dict(kind="multi_person" if len(names)>1 else "single_person",usage="i2v_first_frame",role_aware_channel="unknown",
-            source_ratio=p["ratio"],framing=s.get("framing","medium"),has_stickers=False,has_transparency=False,scene_matches_final=True,
+            source_ratio=p["ratio"],framing=s.get("framing","unknown"),has_stickers=False,has_transparency=False,scene_matches_final=True,
             input_ledger={"assets":[dict(id=s["image"],route="direct_input",role="first_frame",verdict="approved",reason=s["checked"],sha256=row["image_sha256"])]}),
-        camera=dict(locked=s.get("locked",True),full_body=None,lens=s["camera"]),identity=dict(body_locked=True),outfit_changes=[],
-        audio=dict(music=False,native_audio_required=True,native_dialogue=bool(lines),language="zh-CN",beat_sync=False),
+        camera=dict(locked=s.get("locked"),full_body=None,lens=s["camera"]),identity=dict(body_locked=True),outfit_changes=[],
+        audio=dict(native_audio_required=True,native_dialogue=bool(lines),language=language),
         continuity=dict(mode="strict",anchors=[
             dict(id="action",subject="blocking",priority="critical",visibility="visible",start_state=s["start"],end_state=s["end"],change_policy="declared",change=s["action"]),
             dict(id="guard",subject="continuity",visibility="offscreen_allowed",priority="critical",start_state=guard,change_policy="fixed")]),
-        pacing=dict(mode="real_time",max_idle_seconds=2.5,allow_slow_motion=False,
-            beats=[dict(time_seconds=t,event=e) for t,e in s.get("beats",[[0,s["start"]],[sec*.45,s["action"]],[sec-.15,s["end"]]])],
-            turning_point=s["action"]),narrative=dict(objective=s["label"],required_events=[s["action"],s["end"]]),
-        performance=dict(arcs=[arc],dialogue_beats=lines),hard_constraints=[guard,s.get("sound",p.get("sound","普通话原声"))],
-        negative_constraints=["mirror flip","music","text","logo"],post_note=s.get("post",""),planned_first_frame=s["image"],
+        pacing=pacing,narrative=dict(objective=s["label"],required_events=[s["action"],s["end"]]),
+        performance=dict(dialogue_beats=lines,**{x:s[x] for x in ("lead_s","tail_s","rehearsal_s") if x in s}),
+        hard_constraints=[guard,s.get("sound",p.get("sound","同期原声"))],
+        negative_constraints=s.get("negative_constraints",[]),post_note=s.get("post",""),planned_first_frame=s["image"],
         handoff_requirement=s["end"],target_provider="Grok video",dependency=s.get("after"))
     if p.get("provider"):spec["provider"]=p["provider"]
     inp=save(out/(k+".spec.json"),spec)
@@ -180,5 +222,10 @@ def compiler(root,k,out,plugin):
     proc=subprocess.run([sys.executable,"-B",str(tool),"--input",str(inp),"--output",str(dst)],capture_output=True)
     insist(proc.returncode==0,"单镜编译器未通过，查看 spec 和编译器输出。"+proc.stderr.decode("utf8","replace")[-400:])
     result=load(dst)
-    save(out/(k+".txt"),row["draft"]+"\n")
-    return dict(risk=result.get("risk"),downgrades=result.get("downgrades"),fingerprint=row["fingerprint"])
+    sent=save(out/(k+".txt"),row["send_prompt"])
+    insist(sha(sent)==row["prompt_sha256"],"送审正文不一致")
+    result["actual_prompt"]=dict(text=row["send_prompt"],sha256=sha(sent),bytes=sent.stat().st_size,
+                                 dialogue=row.get("dialogue"),source="final_prompt" if "final_prompt" in s else "draft")
+    save(dst,result,True)
+    return dict(risk=result.get("risk"),downgrades=result.get("downgrades"),fingerprint=row["fingerprint"],
+                creation_policy=result.get("creation_policy"),prompt_sha256=sha(sent),prompt_file=str(sent))

@@ -13,6 +13,8 @@
 ```
 skill_hub/
 ├── README.md              # 本文件：仓库总说明
+├── direct-ai-short-drama/       # 短剧制作与声画对照
+├── grok-video-prompt-compiler/  # Grok 单镜提示词编译
 └── h5-courseware/         # 第一个 skill：H5 课件生成器
     ├── SKILL.md           # Skill 元信息 + 使用说明
     ├── generate.py        # 确定性渲染脚本（仅标准库）
@@ -39,6 +41,8 @@ git push
 | Skill | 说明 | 文档 |
 |---|---|---|
 | `h5-courseware` | 将 Markdown / 大纲编排为苹果磨砂玻璃风格单文件 H5 课件（支持键盘/点击/触摸翻页、移动端滚动、弹出式详情卡片） | [h5-courseware/README.md](h5-courseware/README.md) |
+| `direct-ai-short-drama` | 从参考片或文字分镜制作短剧，支持对白预排、原速声画对照和剪辑验收 | [使用说明](direct-ai-short-drama/README.md) |
+| `grok-video-prompt-compiler` | 离线编译 Grok 单镜提示词，检查参考图用途和对白时间 | [使用说明](grok-video-prompt-compiler/README.md) |
 
 ## 约定
 
