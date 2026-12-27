@@ -31,6 +31,8 @@ python -B $d $p reverse a02 "$p\analysis\a02\director.csv"
 
 ## 2　改编、定稿和板上编排
 
+无参考片跳过取材倒推，依据用户文字与角色资料写剧本。有对白先按 [对白导演与听审](dialogue.md) 使用 Studio 的剧本技能，保留原词、分段演法和试读窗口。关键台词见 [片段示例](dialogue-example.json)。
+
 以 [sample-plan.json](sample-plan.json) 为结构示例，改写项目的 `plan.json`。角色参考用 `references` 数组，每项有 `role` 与项目内的 `image` 相对路径，先看图后逐项说明。记录 `analysis` 版本号和真实声音要求。检查镜头是有权使用的素材。样例不会自带授权、账户或预算。
 
 | 层级 | 写什么 |
@@ -42,6 +44,7 @@ python -B $d $p reverse a02 "$p\analysis\a02\director.csv"
 
 ```powershell
 python -B $d $p board b01
+python -B $d $p studio b01 --script
 python -B $d $p studio b01
 ```
 
@@ -52,7 +55,7 @@ python -B $d $p studio b01
 1. `image b01 P01` 输出一条任务的 input 和 destination。用 `view_image` 看每张真实参考，核实顺序、毛发、左右、光向和品牌要求。默认用 imagegen 技能，把 input 传给内置生图工具。实际保存新图后打开，留存来源，再放到 destination。双参考对应两张角色图，严禁把整组排版当单帧。工具未报模型版本时如实记录。
 2. 有明确 CLI 或模型 API 授权时可用官方 imagegen 脚本。先 `image b01 P01 --cli-dry`。核对 gpt-image-2、参考数、比例、提示与本次费用范围。已获 API 授权且绑定安全环境后才用 `image b01 P01 --explicit-api-request 本次指纹`。这是收费动作。只处理单张。请求中断时检查 private 下登记、实际文件和供应商记录，不盲重发。用户硬性要求精确型号且当前工具无法证明时不要偷偷替换模型。
 3. 逐图实看，执行 `approve P01 stills/P01-b01.png 小写SHA256 核看说明 实际来源`。文件摘要可用 `(Get-FileHash -LiteralPath $img).Hash.ToLower()`。检查画幅、必要道具、角色、动作空间和毛发。若首帧是续拍，用 `frame takes/T01.mp4 144 stills/join.png` 抽取合适的真实上游帧，核看后 `approve P02 stills/join.png 摘要 说明 实拍抽帧 --frame 144`。上游先验收，使用 `after` 指向上游 ID。若要调整画幅，保留原件、记录派生关系与裁切范围并重新审定，不能冒用原图哈希。
-4. `compile P01 r01` 对单幅首帧生成 SceneSpec，调用本机 `grok-video-prompt-compiler`。它会输出风险报告和送审的短稿。用 `--compiler` 指定技能目录。按实际风险处理，关闭不必要降级或纠正矛盾，严查角色与对白。短稿来自导演计划，不会自动采用编译器可能删改的台词。需要变更的最终正文写入该段 `final_prompt`，检查实际输入。复用、无编译器或其他模式按 [拍摄检查](shoot.md) 做等效复核。
+4. `compile P01 r01` 按单幅首帧生成 SceneSpec，调用本机 `grok-video-prompt-compiler`，可用 `--compiler` 指定其目录。风险报告区分编译器建议与实际送拍稿 actual_prompt，后者和同名 txt、报价正文共用一份文本。对照已核准演法逐句复读，核对真实输入、摘要、时长和降级。自写 `final_prompt` 用一次 `{{dialogue}}` 保留对白及读法，任何改动后以新版本重跑。复用、无编译器或其他模式按 [拍摄检查](shoot.md) 做等效复核。
 5. 实际生视频只用当前授权入口。Studio 生产按 [Studio 指南](studio.md)。本机下面的 CLI 专用于独立、明确授权的 Wokey 单图接口。两条路径选其一。旧镜头如已存在直接复用。
 
 ## 4　直接 Wokey 的实际操作
@@ -62,7 +65,7 @@ python -B $d $p studio b01
 - `quote P01` 只查询公开规格，检查返回的 fields、图像摘要、模型、秒数、单价和 request。检查原单和所有已知支出。实际预算包含未使用的镜头、图像和其他工具开支。这里的 CLI 只控制该视频账簿，不会核算其他平台。若未明确总上限，按本次授权范围和核实报价计算保守执行上限，不能扩大权限。
 - 确认单镜已经获准且计划自审通过后才执行 `submit P01 T01 --verified-request $fp --authorized-total-usd $cap`。这会付费。一次一个尝试号。先拍有复用价值的代表镜头。先写持久化记录再发。已受理但未返回时勿用新编号重发。
 - `poll T01 --wait 180` 仅查询和取回，超时再用同一命令。unknown 用原幂等号找回。无法确认就保留原单并查服务记录。明确余额不足立刻报用户，停新增消费，先收回已受理素材。未核清时避免删锁、清账或修改编号绕过检查。
-- 原速看听原回片，检查对话、动作、连续性、字幕与尾帧。必要时用 `analyse takes/T01.mp4 take01 --asr` 和 `listen.py`。再执行 `review T01 accepted 实际摘要 验收理由`。淘汰写 rejected，无关回片写 unrelated。实扣缺失以真实记录用 `settle T01 金额 依据` 补齐。错片核清且有证据才加 `--cleared`。
+- 对白镜先 `audition T01 listen01`，实际听看填写听审单，再 `check-voice T01 听审单路径`，执行 `review T01 accepted 实际摘要 验收理由 --listening 听审单路径`。详见 [听审办法](dialogue.md)。无台词镜按原流程省略 --listening，仍查动作、环境声、字幕和尾帧。淘汰写 rejected，无关回片写 unrelated。实扣缺失以真实记录用 `settle T01 金额 依据` 补齐。错片核清且有证据才加 `--cleared`。
 - 拒片先找最早失败环节，用 `change` 记录修改原因，改实际内容，再做首帧检查、编译和报价。先验后续拍。收齐后运行 `status`，转 [剪辑、调音与交付](finish.md)。
 
 ## 恢复与环境

@@ -80,15 +80,15 @@ def price(ratio,seconds,resolution,doc=None):
 
 def prepare(root,k):
     p=load(root/"plan.json")
-    check=audit(root/"plan.json")
+    check=audit(root/"plan.json",p)
     row=next((r for r in check["shots"] if r["id"]==k),{})
-    insist(row.get("result")=="candidate" and not check["freeze"],"该镜未通过检查或已有订单")
+    insist(row.get("result")=="candidate" and not check["freeze"],"该镜未通过检查或已有订单。"+"，".join(row.get("hold",[])+row.get("warnings",[])))
     s=next(z for z in p["shots"] if z["id"]==k)
     insist(s["mode"]=="first_frame" and p["model"]==MODEL and p["route"]=="wokey-direct" and not s.get("options"),
            "此模块只处理直接授权的 Wokey Grok 1.5 单图视频，不代替 Studio 付款或忽略额外选项")
     image=media(root,s["image"]).read_bytes()
     insist(image.startswith(b"\x89PNG\r\n\x1a\n") and len(image)<=25*1024**2 and hashlib.sha256(image).hexdigest()==row["image_sha256"],"首帧须为核过的 PNG")
-    prompt=s.get("final_prompt",row["draft"]).strip()
+    prompt=row["send_prompt"]
     text1(prompt)
     insist(all(line["say"] in prompt for line in s.get("lines",[])),"台词遗漏")
     seconds=money(row["seconds"])
@@ -100,6 +100,7 @@ def prepare(root,k):
 def quote(root,k):
     p,r,f,_,fp=prepare(root,k)
     return dict(request=fp,public_only=True,shot=k,fields=f,image_sha256=r["image_sha256"],
+        prompt_sha256=r["prompt_sha256"],dialogue_timing=(r.get("dialogue") or {}).get("timing"),
         quote=price(p["ratio"],int(f["duration_seconds"]),p["resolution"]))
 
 def paths(root,attempt):
@@ -113,7 +114,8 @@ def sync(root,j):
     private,receipt,_=paths(root,j["attempt"])
     j["updated"]=now()
     save(private,j,replace=True)
-    pub={k:v for k,v in j.items() if k not in ("job","last_error")}
+    pub={k:v for k,v in j.items() if k not in ("job","last_error","voice_plan")}
+    if j.get("voice_plan"):pub["voice_plan_sha256"]=fingerprint(j["voice_plan"])
     save(receipt,pub,replace=True)
     p=load(root/"plan.json")
     orders=p.setdefault("orders",[])
@@ -166,7 +168,8 @@ def submit(root,k,attempt,ack,budget):
                "近期同输入或提示，先复核原单")
         insist(load(root/"plan.json")==p and prepare(root,k)[-1]==ack,"待发内容改变，请重查")
         j=dict(shot=k,attempt=attempt,state="unknown",request=fp,fingerprint=r["fingerprint"],quote=q,
-               started=now(),image_sha256=r["image_sha256"])
+               started=now(),image_sha256=r["image_sha256"],prompt_sha256=r["prompt_sha256"],
+               voice_plan=r.get("dialogue"))
         save(private,j)
         sync(root,j)
         try:
@@ -216,7 +219,7 @@ def poll(root,attempt):
                  duplicate_of=[z["attempt"] for z in receipts(root) if z.get("sha256")==h and z["attempt"]!=attempt])
         return sync(root,j)
 
-def review(root,attempt,verdict,reason,expected):
+def review(root,attempt,verdict,reason,expected,listening=None):
     with lock(root):
         private,_,out=paths(root,attempt)
         j=load(private)
@@ -224,6 +227,11 @@ def review(root,attempt,verdict,reason,expected):
         insist(j["sha256"]==expected==sha(out),"请对照实际验收文件")
         if verdict=="accepted":
             insist(j.get("has_audio") and not j.get("duplicate_of"),"无声或重复回片，不能当新原声素材")
+            import dialogue_qa
+            if dialogue_qa.contract(root,j):
+                qa=dialogue_qa.check(root,j,listening)
+                insist(qa["take_sha256"]==expected and not qa["holds"],"听审未通过。"+"，".join(qa["holds"]))
+                j["listening"]=qa
         j.update(state=verdict,review=text1(reason))
         return sync(root,j)
 

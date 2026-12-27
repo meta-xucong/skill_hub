@@ -14,6 +14,10 @@
 
 ## 剧本、分镜、画面
 
+有对白时，在分镜前先读 `skill:production.script` 及其适用资源，按 [对白导演](dialogue.md) 在同一份剧本安排语速、力度、呼吸、潜台词与落点。编排使用 `skill:production.scene-plan`。转写、词时间和试听使用当前 Studio 已有能力，先按已选路线核实适用性和授权。外部 Grok 的提示词需要在其真实请求处另行核对。
+
+`studio b01 --script` 为 `project:scenes/SCRIPT.md` 单独准备 script-write-source.json、script-publish.json，先后按下方工作区步骤处理，回读对照原词与演法。更新时用剧本自己的 `--old-sha`。随后 `studio b01` 为分镜准备另一对文件。两份文档使用各自的版本和摘要。仅准备参数不会写入 Studio。
+
 先核对实拍条件。按资源类型 preflight，核查当前模式、路由、最大连续时长、可控时长、参考图数及授权。把可连续拍摄的镜头归组，剪辑分镜各自留 SH 编号，预算按生成段算。遇到换首帧、错嘴风险、实拍末帧依赖等需要拆单时在分场 basis 记录依据。按故事和当前能力选择媒介。配乐和声线单独核对。
 
 1. 在本地运行 `board`。读 `BRIEF.md`、`SCRIPT.md` 和 `SCENE_PLAN.md`，核对剧情、机位、连续时间、主体、字面台词、转折和声音。用户已有稿时保留最新改动。把简报和剧本按 Studio 当前源文档流程保存、发布。工作用 `plan.json` 管拍摄批次、输入、回单和映射，Studio 分镜的唯一正式文本是 `SCENE_PLAN.md`。

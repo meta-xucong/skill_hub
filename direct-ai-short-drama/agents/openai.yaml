@@ -1,4 +1,4 @@
 interface:
   display_name: "AI 短剧导演与制作"
-  short_description: "倒推参考片，编排 OpenMontage 分镜，制作、调试并验收原声短剧"
-  default_prompt: "用 $direct-ai-short-drama 理解参考片，倒推脚本并改编成我的角色版本。用 OpenMontage 编排，按本次授权自审、拍摄、精剪、验收和交付，余额不足时停单告诉我。"
+  short_description: "从参考片或文字分镜创作短剧，用实拍声画校准节奏、表演与剪辑"
+  default_prompt: "用 $direct-ai-short-drama 按我给的素材和创作意图制作或修订短剧，按实际表演安排时长，在授权范围内完成听看、剪辑和交付。"

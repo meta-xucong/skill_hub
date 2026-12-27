@@ -27,7 +27,7 @@ def install(parent):
     if target.is_relative_to(ROOT) or target.exists():
         raise ValueError("请选择源目录以外、没有同名技能的安装位置。不会覆盖现有版本。")
     # Only ship the runtime, never project data or local environments.
-    allowed={"assets":{".jsx",".json"},"references":{".json",".md"},"agents":{".yaml"},"scripts":{".py",".js"}}
+    allowed={"assets":{".jsx",".json",".html"},"references":{".json",".md"},"agents":{".yaml"},"scripts":{".py",".js"}}
     parts=[]
     for folder,suffixes in allowed.items():
         for item in (ROOT/folder).iterdir():

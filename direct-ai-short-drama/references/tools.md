@@ -14,10 +14,14 @@ python -B "$skill\scripts\filmcheck.py" .\film.mp4 --srt .\film.srt --timeline .
 
 ## slate.py　拍前、续拍和对账
 
+预排和表演字段见 [对白导演](dialogue.md)。`review.json` 保留草稿 draft 和实际正文 send_prompt。编号 txt 对应实际正文，按 UTF-8 精确写入，不额外添加换行。核对 prompt_sha256。对白未解决项进 hold，预估依据和参考提示见 dialogue.timing.alerts。
+
 1. 从 [示例计划](example.json) 在项目中新建 `plan.json`。按实际素材改写全部内容。路径相对计划文件，使用斜杠或转义反斜杠。首次可只写故事、分镜与对白。`--out` 额外生成编号提示草稿和 `review.json`。有待审项时草稿仍可读，不直接提交。
 2. 加入已核对的非敏感 `route` 别名、`model`、`resolution`。`ratio` 为输出比例，如 `16:9`。`look`、`sound` 为全局提示，镜头自己的 `sound` 可覆盖。`balance` 为人工记录的 `unknown`、`sufficient` 或 `insufficient`。只有已证实按秒美元计价才填 `usd_per_second`，其余另算。
 3. 给每个新图生镜头填 `image`，运行得到 `image_sha256`。打开实际图像，核对内容和比例，再将核看结果写入 `checked`，认可该版本后填 `approved_sha256`。不要自动批准。换图后重复。比例差大于 1% 会提示复核，这是本地检查阈值。
 4. 依据实际回片维护 `orders`，每次尝试原地更新一条。每次接戏或补拍前重跑。`reuse` 表示哈希与已记录的视频一致，`candidate` 是待最终检查的草稿，`resolve` 需要处理列出的原因。即使有可用镜头也先看全局 `freeze` 和未知实扣。
+
+比较不同时长的演出或剪辑时，用 [原速对照](dialogue.md) 中的 `compare-takes`。它也支持无声画面和单独录音。
 
 ### 计划字段
 
@@ -25,7 +29,7 @@ python -B "$skill\scripts\filmcheck.py" .\film.mp4 --srt .\film.srt --timeline .
 |---|---|
 | 顶层 | `title`、`ratio`、按依赖排序的 `shots`。有角色时 `cast` 用角色名对应身份、站位与声线。镜号和本地回单号使用 1 至 48 位英文、数字、下划线、连字符，首位是字母或数字 |
 | 新镜头 | `id`、`mode`、`seconds`、`camera`、`start`、`action`、`end`。`first_frame` 用一幅场景图。明确文生视频用 `text` 且不传图。复杂模式按实际服务另审 |
-| 表演 | `people` 只列出镜者。无台词可略 `lines`。每句写 `who`、`say`、`cue`、`reaction`。未出镜的声源也要在 `cast` 登记并写 `"off": true`。`rehearsal_s` 是试读耗时。`post` 单列后期，`options` 可存影响去重的非敏感参数 |
+| 表演 | `people` 只列出镜者。无台词可略 `lines`。保留 `who`、`say`，`cue` 和 `reaction` 按需填写。未出镜的声源也要在 `cast` 登记并写 `"off": true`。`rehearsal_s` 是试读耗时。`post` 单列后期，`options` 可存影响去重的非敏感参数 |
 | 直接复用 | `{"id":"S01","mode":"reuse","file":"raw/S01.mp4","sha256":"实际视频摘要"}`。填入本机视频的真实 SHA-256。另有已验收回单时选回单素材，多条用 `use_attempt` 选定 |
 | 接戏 | 在下游写 `after` 上游镜号、`from_take_sha256` 上游**视频**哈希、`handoff` 交接帧号和可见状态。下游首帧图片另有自己的哈希。工具不验证图像是否真从该帧取出，仍需比画面 |
 | 历史订单 | `attempt` 本地唯一编号、`shot` 镜号、`state`、`fingerprint` 下单当时的计划指纹和已知实扣 `usd`。另存真实请求指纹与正式查询号。未结算省略金额。已验收加 `file` 和 `sha256` |
