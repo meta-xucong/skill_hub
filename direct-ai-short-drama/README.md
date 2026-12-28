@@ -2,7 +2,21 @@
 
 `direct-ai-short-drama` 从一条参考片出发，拆解镜头和声音，用自己的角色重新编排故事。可以只做分镜、续拍缺失的镜头，或在保留画面的情况下精修一句对白。
 
-## 2.3.0 的对白与审片
+## 先把完整环境装好
+
+**完整制作需要 Remotion 技能和运行环境、OpenMontage Studio 和 MCP 连接、配套 Grok 编译器、Python、Node.js、FFmpeg、ffprobe、中文字体与对应生成服务。** 单独复制技能或跑通离线示例不能验证完整制作环境。
+
+把下面这句话发给目标 AI，或打开[逐步安装与验收指南](references/install.md)。
+
+> 请从 https://github.com/meta-xucong/skill_hub 获取 direct-ai-short-drama，先读它的 references/install.md。替我检查并装好全部前置程序、Remotion 技能与渲染环境、OpenMontage Studio 和 MCP、Grok 编译器、听写和生成入口。实际试渲中文声画，重开会话复查连接，按项报告通过和缺失。只在需要我登录、授权或安全填写凭据时找我。不要下单或上传素材。
+
+2.4.0 在仓库根目录提供下列安装入口。先按指南准备 Python 3.10+、pip、Node.js、npm、FFmpeg、ffprobe 和中文字体。命令安装短剧技能、配套编译器和本地依赖，准备浏览器并实测渲染。宿主技能、Studio 登录及 MCP 和生成入口由接手的 AI 继续配置验收。
+
+```shell
+python -B direct-ai-short-drama/scripts/install_codex.py --full --asr
+```
+
+## 对白与审片
 
 可以直接从文字分镜或既有工程接手。先按人物关系、原词和参考表演决定怎样说，再按实际读时安排剪点。支持 [OpenMontage 剧本和分镜](references/studio.md) 分开编排。估计字速仅用于预排，原片和导出后的声音都要结合画面复核。
 
@@ -32,13 +46,7 @@ python -B examples/offline_demo.py --out ../garden-demo
 
 ## 使用方式
 
-支持仓库格式的代理可直接加载 [SKILL.md](SKILL.md)。Codex 使用下面的安装命令。它按 Codex 规范把展示名、版本等附加字段放入 metadata，并把运行文件复制到用户技能目录。已存在同名技能时会停止，不覆盖旧版。
-
-```shell
-python -B scripts/install_codex.py
-```
-
-默认位置为 `$CODEX_HOME/skills`，没有设置 CODEX_HOME 时使用 `~/.codex/skills`。可通过 `--skills-dir` 指定其他父目录。新会话里可直接提出任务。
+支持仓库格式的代理可直接加载 [SKILL.md](SKILL.md)，随后按[指南](references/install.md)完成环境配置。Codex 默认装入 `$CODEX_HOME/skills` 或 `~/.codex/skills`。不带 `--full` 的安装命令仅复制主技能文件。安装完成后在新会话里可以这样提出任务。
 
 > 用 $direct-ai-short-drama 分析我提供的参考片，找出笑点落在哪几帧。按我的角色图改编成双人短剧，先到分镜为止，不调用收费服务。
 

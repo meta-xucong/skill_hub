@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from local_media import binary, main_stream
-from project import HOME, SETUP, insist, load, save
+from project import HOME, SETUP, insist, library_dirs, load, save
 
 ASSETS = HOME / "assets"
 W, H, FRAMES = 640, 360, 12
@@ -76,17 +76,21 @@ def codec_check(base):
         return decode(clip) + " · EBU R128 可用"
 
 
+def import_paths(base=SETUP):
+    return json.dumps([str(p.resolve()) for p in library_dirs(base) if p.is_dir()])
+
+
 def module_check(pkg):
     execute(sys.executable, "-B", "-c",
-            "import sys,importlib;sys.path.append(sys.argv[1]);importlib.import_module(sys.argv[2])",
-            SETUP, pkg, cwd=ASSETS)
+            "import sys,importlib,json;sys.path[:0]=json.loads(sys.argv[1]);importlib.import_module(sys.argv[2])",
+            import_paths(), pkg, cwd=ASSETS)
     return pkg+" 导入成功"
 
 
 def speech(kind, model=None):
     # Some native model loaders abort the Python process on malformed input.
-    code = """import sys
-sys.path.append(sys.argv[1])
+    code = """import sys,json
+sys.path[:0]=json.loads(sys.argv[1])
 import numpy as np
 if sys.argv[2] == 'voice':
     import parselmouth
@@ -101,7 +105,7 @@ else:
     s.accept_waveform(16000,np.zeros(16000,dtype=np.float32))
     engine.decode_stream(s)
 """
-    args = [sys.executable, "-B", "-P" if sys.version_info >= (3,11) else "-E", "-c", code, SETUP, kind]
+    args = [sys.executable, "-B", "-P" if sys.version_info >= (3,11) else "-E", "-c", code, import_paths(), kind]
     if kind == "asr":
         folder = model or SETUP/"sensevoice"
         args += [next(folder.glob("*int8*.onnx")), folder/"tokens.txt"]
@@ -115,13 +119,17 @@ def node():
     return Path(value).resolve()
 
 
-def npm_version():
+def npm_command():
     npm = node().parent / "node_modules/npm/bin/npm-cli.js"
     if npm.is_file():
-        return execute(node(), npm, "--version").decode().strip()
+        return node(), npm
     value = shutil.which("npm")
     insist(value and os.name != "nt", "找不到 npm-cli.js")
-    return execute(value, "--version").decode().strip()
+    return (value,)
+
+
+def npm_version():
+    return execute(*npm_command(), "--version").decode().strip()
 
 
 def packages(motion):

@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import shutil
+import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "grok-video-prompt-compiler"
@@ -43,6 +44,9 @@ def install(parent):
 
 
 if __name__=="__main__":
+    for stream in (sys.stdout,sys.stderr):
+        if hasattr(stream,"reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--skills-dir",type=Path,default=Path.home()/".agents"/"skills")
     try:

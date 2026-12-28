@@ -2,7 +2,7 @@
 name: grok-video-prompt-compiler
 display_name: "Grok 视频 Prompt 编译器"
 description: "将视频创意、人物参考和表演要求编译成 Grok 可用的短提示词。用于单镜设计、参考输入和接口风险核对、生成前审稿及回片对照。"
-version: 2.3.0
+version: 2.3.1
 author: meta-xucong
 agent_created: true
 ---

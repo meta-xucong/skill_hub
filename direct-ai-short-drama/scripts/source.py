@@ -1,7 +1,7 @@
 """Local evidence first. Downloads only on explicit public URL input. No logins or cookie extraction."""
 import csv, io, re, json, math, os, sys, wave, shutil, subprocess
 from urllib.parse import urlsplit
-from local_media import run, binary, probe, main_stream, streams, sha, file
+from local_media import run, binary, probe, main_stream, streams, sha, file, ratio
 from project import SETUP, runtime, save, rev, load, media, insist, duration
 
 def public_share(url,folder):
@@ -187,12 +187,25 @@ def analyse(root,video,key,threshold=.24,asr=False,model=None,cuts=None):
     save(out/"evidence.json",meta)
     return meta
 
-def take_frame(vid,frame,out):
+def take_frame(vid,frame,out,fit=None,aspect=None):
     insist(frame>=0 and out.suffix.lower()==".png","帧号从零起，导出 PNG")
+    receipt=out.with_suffix(".origin.json")
+    insist(not out.exists() and not receipt.exists(),"目标图片或来源记录已存在，请换新文件名")
+    vf=f"select=eq(n\\,{frame})"
+    edit={}
+    if fit is not None:
+        insist(re.fullmatch(r"[1-9]\d{0,3}x[1-9]\d{0,3}",fit),"请用 720x1280 这样的尺寸")
+        w,h=map(int,fit.split("x"))
+        insist(not w%2 and not h%2 and w<=8192 and h<=8192 and aspect and ratio(f"{w}:{h}")==ratio(aspect),
+               "须为符合项目比例的偶数尺寸，每边最多 8192 像素")
+        stream=main_stream(probe(file(vid),"-show_streams")["streams"],"video")
+        insist(stream and stream.get("sample_aspect_ratio") in (None,"N/A","1:1"),"请先核对源片像素比例")
+        vf+=f",scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}:exact=1,setsar=1"
+        edit=dict(original_size=[stream["width"],stream["height"]],fit=fit,video_filter=vf)
     out.parent.mkdir(parents=True,exist_ok=True)
     run("ffmpeg","-nostdin","-v","error","-xerror","-protocol_whitelist","file,pipe","-i",file(vid),
-        "-map","0:V:0","-vf",f"select=eq(n\\,{frame})","-frames:v",1,"-n",out)
+        "-map","0:V:0","-vf",vf,"-frames:v",1,"-n",out)
     insist(out.exists(),"目标帧不存在")
-    result=dict(frame=frame,from_take_sha256=sha(vid),image_sha256=sha(out))
-    save(out.with_suffix(".origin.json"),result)
+    result=dict(frame=frame,from_take_sha256=sha(vid),image_sha256=sha(out),**edit)
+    save(receipt,result)
     return result

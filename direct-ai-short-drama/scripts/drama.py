@@ -1,6 +1,7 @@
 """Local film CLI. Paid paths: 'submit' and 'image --explicit-api-request'. No automatic generation on restart."""
 import argparse, sys, csv, shutil, subprocess, re, time
 from pathlib import Path
+from project import compiler_dir
 from project import state, load, read, save, safeid, rev, text1, lock, local, media, sha, insist, file, HERE,HOME, fingerprint
 from local_media import report, cli, main_stream,streams,ratio
 import source,board,takes,cut,slate,still,preflight,dialogue_qa
@@ -105,12 +106,12 @@ def main():
     action("reverse","version csv")
     action("board","version")
     q=action("image","version shot");q.add_argument("--cli-dry",action="store_true");q.add_argument("--explicit-api-request")
-    q.add_argument("--image-tool",type=Path,default=Path.home()/".codex/skills/.system/imagegen/scripts/image_gen.py")
+    q.add_argument("--image-tool",type=Path,default=preflight.services.IMAGE_TOOL)
     q=action("studio","version");q.add_argument("--old-sha");q.add_argument("--script",action="store_true")
     action("compare","snapshot").add_argument("--plan",type=Path)
-    action("frame","video index dest")
+    action("frame","video index dest").add_argument("--fit",help="例如 720x1280。等比放大或缩小后居中裁切到项目画幅")
     action("approve","shot image sha note provider").add_argument("--frame",type=int)
-    action("compile","shot version").add_argument("--compiler",type=Path,default=Path.home()/".agents/skills/grok-video-prompt-compiler")
+    action("compile","shot version").add_argument("--compiler",type=Path,default=compiler_dir())
     action("quote","shot")
     q=action("submit","shot attempt");q.add_argument("--verified-request",required=True);q.add_argument("--authorized-total-usd",required=True)
     action("poll","attempt").add_argument("--wait",type=int,default=0)
@@ -159,7 +160,8 @@ def main():
                 r=still.api(root,args.version,safeid(args.shot),args.image_tool,args.explicit_api_request)
             else:r=still.task(root,args.version,safeid(args.shot))
         elif cmd=="studio":r=studio(root,args.version,args.old_sha,args.script)
-        elif cmd=="frame":r=source.take_frame(media(root,args.video),int(args.index),local(root,args.dest))
+        elif cmd=="frame":r=source.take_frame(media(root,args.video),int(args.index),local(root,args.dest),
+                                                args.fit,load(root/"plan.json")["ratio"] if args.fit else None)
         elif cmd=="approve":r=approve(root,safeid(args.shot),args.image,args.sha,args.note,args.provider,args.frame)
         elif cmd=="compile":r=board.compiler(root,safeid(args.shot),rev(root,"reviews",args.version),args.compiler)
         elif cmd=="quote":r=takes.quote(root,safeid(args.shot))
