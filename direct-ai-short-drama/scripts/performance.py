@@ -10,7 +10,7 @@ from project import fingerprint, insist, load, local, lock, media, rev, safeid, 
 def scope(root, plan, shot):
     """Alternatives change a reading, not the text, actor, identity or stage."""
     omit = {"performance_note", "change", "use_attempt", "checked", "approved_sha256",
-            "image_provenance", "image", "visual_review", "from_take_sha256", "handoff"}
+            "image_provenance", "image", "visual_review", "input_record", "from_take_sha256", "handoff"}
     fields = ("look","continuity","performance","ratio","sound","language","visual_note","locked_to",
               "route","model","resolution","provider","locked_copy","references")
     names = set(shot.get("people", [])) | {line["who"] for line in shot.get("lines", [])}

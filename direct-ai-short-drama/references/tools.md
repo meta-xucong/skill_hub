@@ -35,7 +35,7 @@ python -B "$skill\scripts\filmcheck.py" .\film.mp4 --srt .\film.srt --timeline .
 | 新镜头 | `id`、`mode`、`seconds`、`camera`、`start`、`action`、`end`。`first_frame` 用一幅场景图。明确文生视频用 `text` 且不传图。复杂模式按实际服务另审 |
 | 表演 | `people` 只列出镜者。无台词可略 `lines`。保留 `who`、`say`，`cue` 和 `reaction` 按需填写。未出镜的声源也要在 `cast` 登记并写 `"off": true`。`rehearsal_s` 是试读耗时。`post` 单列后期，`options` 可存影响去重的非敏感参数 |
 | 直接复用 | `{"id":"S01","mode":"reuse","file":"raw/S01.mp4","sha256":"实际视频摘要"}`。填入本机视频的真实 SHA-256。另有已验收回单时选回单素材，多条用 `use_attempt` 选定 |
-| 接戏 | 在下游写 `after` 上游镜号、`from_take_sha256` 上游**视频**哈希、`handoff` 交接帧号和可见状态。下游首帧图片另有自己的哈希。工具不验证图像是否真从该帧取出，仍需比画面 |
+| 接戏 | 用 `after` 建立依赖。`anchor` 从上游取动作，生成新首帧后 `approve --frame` 写入 `from_take_sha256` 和 `handoff`。下游图另有独立摘要。旧版手填的接帧记录不可授权新订单，见[首帧生成](visual.md) |
 | 历史订单 | `attempt` 本地唯一编号、`shot` 镜号、`state`、`fingerprint` 下单当时的计划指纹和已知实扣 `usd`。另存真实请求指纹与正式查询号。未结算省略金额。已验收加 `file` 和 `sha256` |
 
 `pending` 查已受理原单。`unknown` 先确认是否受理。`retrieved` 等待验片。`accepted` 已认可。`failed`、`rejected` 分别记录服务失败与主动淘汰。`unrelated` 为返回无关内容，只有确实查清才写 `"reconciled": true`。重拍在镜头里用 `change` 解释实质改动。缺历史指纹用保存的原请求重建，无法核实则保留疑点。不能靠改编号绕过去重。

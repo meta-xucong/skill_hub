@@ -21,7 +21,7 @@ def direction(plan, shot):
 def needed(plan, shot):
     return bool(shot.get("after") or any(s.get("after")==shot["id"] for s in plan["shots"])
                 or plan.get("references") or direction(plan, shot)
-                or shot.get("visual_review"))
+                or shot.get("input_record") or shot.get("visual_review"))
 
 
 def find(plan, key):
@@ -96,23 +96,35 @@ def candidate(root, plan, shot, image, frame=None, join=None):
                and sha(media(root, parent["file"])) == parent["sha256"], "上游实帧、帧号或来源已改变")
         if join:
             insist(src["sha256"] != target["sha256"] and not media(root, image).with_suffix(".origin.json").exists(),
-                   "重建图须与动作依据分开，原样接帧请省略 --join")
+                   "重建图须与动作依据分开，原始抽帧只供对照")
         data.update(parent=shot["after"], parent_sha256=parent["sha256"], frame=frame,
                     origin=src, rebuilt=bool(join))
+        if join:
+            import anchors
+            evidence = anchors.binding(root, plan, shot, data)
+            if evidence:
+                data["anchor"] = evidence
     else:
         insist(frame is None and not join, "只有衔接镜头使用 --frame 或 --join")
     return data
 
 
-def input_id(root, plan, shot):
+def input_id(root, plan, shot, *, new_order=False):
     if shot["mode"] != "first_frame":
         return fingerprint(context(root, plan, shot))
-    proof = shot.get("visual_review") or {}
-    frame, join = proof.get("frame"), proof.get("join")
+    proof = shot.get("visual_review")
+    record = proof or shot.get("input_record") or {}
+    frame, join = record.get("frame"), record.get("join")
     data = candidate(root, plan, shot, shot["image"], frame, join)
-    insist(proof.get("binding") == fingerprint(data) and proof.get("verdict") == "keep"
-           and proof.get("observation"), "首帧或原始依据有变，重新 visual、visual-mark 和 approve")
-    check_record(root, proof, data)
+    if new_order:
+        import anchors
+        anchors.require(shot, data)
+    insist(record.get("binding") == fingerprint(data), "首帧或原始依据有变，重新核实并 approve")
+    if proof:
+        insist(proof.get("verdict") == "keep" and proof.get("observation"), "核对实际画面记录")
+        check_record(root, proof, data)
+    else:
+        check_drift(root, record)
     return fingerprint(data)
 
 
@@ -133,6 +145,10 @@ def take_data(root, plan, order):
 def valid_take(root, plan, order):
     proof = order.get("visual_review") or {}
     data = take_data(root, plan, order)
+    if not proof:
+        insist(order.get("take_binding")==fingerprint(data), "回片与输入不匹配，请复核")
+        check_drift(root, {"binding":order["take_binding"]})
+        return
     insist(proof.get("verdict") == "keep" and proof.get("binding") == fingerprint(data),
            "回片缺少匹配的画面验收记录")
     check_record(root, proof, data)
@@ -372,6 +388,11 @@ def rebuild(root, version, output):
     join=origin["file"] if data.get("rebuilt") else None
     current=candidate(root,plan,shot,data["image"]["file"],data.get("frame"),join)
     insist(current==data, "重建依据已变，请重新核图")
+    if origin:
+        import anchors
+        task = anchors.prepare(root, shot["id"], data["frame"], output, join=origin["file"],
+                               correction="需要纠正的偏差。"+decision["observation"])
+        return dict(task, source_review=version)
     dst=local(root,"stills/"+safeid(output)+".png")
     insist(not dst.exists() and not dst.with_suffix(".origin.json").exists(), "请用新的首帧文件名")
     refs=[]
@@ -382,9 +403,6 @@ def rebuild(root, version, output):
             ref=dict(ref,file=next(k for k in doc["sources"] if k.startswith("reviews/"+version+"/v0-")))
         refs.append(str(media(root,ref["file"])))
         notes.append(f'第{len(refs)}张是外观依据，{ref["label"]}。以原始参考决定主体特征，以场景原图核对环境。')
-    if origin:
-        refs.append(str(media(root,origin["file"])))
-        notes.append(f"第{len(refs)}张仅用于衔接实际动作、机位和空间位置，不沿用它的外观偏差。")
     roles=[text1(name)+"，"+text1(plan["cast"][name]) for name in shot.get("people",[])]
     notes.extend(["重建一张 "+plan["ratio"]+" 的开场画面，保留必要的动作余量，输出单一场景。",
                   *roles,plan.get("look"),plan.get("continuity"),shot.get("camera"),

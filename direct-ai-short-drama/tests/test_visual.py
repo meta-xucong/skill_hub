@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
-import board, cut, drama, slate, source, takes, visual
+import anchors, board, cut, drama, performance, slate, source, takes, visual
 from project import HOME, init, load, read, save, sha
 from local_media import run
 
@@ -85,10 +85,13 @@ class Review(unittest.TestCase):
     def row(self,i=0):
         return slate.audit(self.plan)["shots"][i]
 
-    def test_ref_requires_review(self):
-        with self.assertRaisesRegex(ValueError,"缺画面对照"):
+    def test_ref_binds_inputs_without_extra_review(self):
+        self.approve(None)
+        self.assertEqual(self.row()["result"],"candidate")
+        self.assertNotIn("visual_review",load(self.plan)["shots"][0])
+        self.front("bad","drift")
+        with self.assertRaisesRegex(ValueError,"偏离"):
             self.approve(None)
-        self.assertNotIn("image",load(self.plan)["shots"][0])
 
     def test_previously_approved_cannot_override_drift(self):
         self.front()
@@ -149,9 +152,8 @@ class Review(unittest.TestCase):
 
     def test_take_requires_matching_review(self):
         job=self.ready()
-        for look in [None,"a"]:
-            with self.assertRaises(ValueError):
-                takes.review(self.r,"T01","accepted","验收",job["sha256"],look=look)
+        with self.assertRaises(ValueError):
+            takes.review(self.r,"T01","accepted","验收",job["sha256"],look="a")
         self.assertEqual(load(self.plan)["orders"][0]["state"],"retrieved")
         self.assertEqual(takes.review(self.r,"T01","rejected","画面有误",job["sha256"])["state"],"rejected")
 
@@ -183,13 +185,18 @@ class Review(unittest.TestCase):
         self.assertEqual([a["file"] for a in d["refs"]],["inputs/样本 #1.png","stills/a.png"])
         visual.mark(self.r,"join","keep","真实接点与原始信号同版")
         f="stills/link.png"
-        drama.approve(self.r,"P02",f,sha(self.r/f),"真实抽帧","FFmpeg",23,"join")
-        self.assertEqual(self.row(1)["result"],"candidate")
+        with self.assertRaisesRegex(ValueError,"anchor"):
+            drama.approve(self.r,"P02",f,sha(self.r/f),"真实抽帧","FFmpeg",23,"join")
+        self.assertEqual(self.row(1)["result"],"resolve")
+
+    def clean_join(self,guide=False):
+        task=anchors.prepare(self.r,"P02",23,"fresh",join=self.link()["image"],guide=guide)
+        shutil.copyfile(self.r/"stills/b.png",task["destination"])
+        return task["verify"]
 
     def test_rebuilt_start_separates_action_from_new_image(self):
         self.accept()
-        opts=self.link()
-        opts.update(join=opts["image"],image="stills/b.png")
+        opts=self.clean_join()
         self.sheet("join",**opts)
         visual.mark(self.r,"join","keep","动作来源可追溯，首图另有来源")
         drama.approve(self.r,"P02",opts["image"],sha(self.r/opts["image"]),"换图测试","重建测试信号",23,"join")
@@ -221,8 +228,8 @@ class Review(unittest.TestCase):
         res=cut.build(self.r,"m",self.edl(2,36))
         self.assertEqual(res["technical"],"pass")
         file="edits/m/film.mp4"
-        with self.assertRaisesRegex(ValueError,"缺画面对照"):
-            cut.deliver(self.r,"m","missing",file,"本地测试")
+        cut.deliver(self.r,"m","plain",file,"本地测试")
+        self.assertFalse((self.r/"delivery/plain/visual.json").exists())
         self.sheet("export",edit="m",video=file,at=[9])
         doc=load(self.r/"reviews/export/visual.json")
         pairs=visual.panels(doc["data"],[9])
@@ -278,8 +285,8 @@ class Review(unittest.TestCase):
         params=task["input"]
         self.assertIn(self.note,params["prompt"])
         self.assertIn("糊在一起",params["prompt"])
-        self.assertIn("仅用于衔接",params["prompt"])
-        self.assertEqual([Path(f).name for f in params["referenced_image_paths"]],["样本 #1.png","a.png","link.png"])
+        self.assertNotIn("仅用于衔接",params["prompt"])
+        self.assertEqual([Path(f).name for f in params["referenced_image_paths"]],["样本 #1.png","a.png"])
         self.assertFalse(Path(task["destination"]).exists())
         self.assertEqual(task["verify"]["join"],opts["image"])
         self.assertEqual(task["verify"]["frame"],23)
@@ -303,7 +310,7 @@ class Review(unittest.TestCase):
 
     def test_changed_handoff_review_stops_later_submission(self):
         self.accept()
-        opts=self.link()
+        opts=self.clean_join()
         self.sheet("first",**opts)
         visual.mark(self.r,"first","keep","静帧取景正常")
         drama.approve(self.r,"P02",opts["image"],sha(self.r/opts["image"]),"手势清晰","抽帧",23,"first")
@@ -312,6 +319,123 @@ class Review(unittest.TestCase):
         visual.mark(self.r,"later","drift","回放后发现物件在手中变形")
         with self.assertRaisesRegex(ValueError,"偏离"):
             takes.prepare(self.r,"P02")
+
+
+    def test_continuation_uses_originals_without_a_review_or_motion_image(self):
+        job=self.ready()
+        takes.review(self.r,"T01","accepted","原声动作可用",job["sha256"])
+        task=anchors.prepare(self.r,"P02",23,"fresh",layout="左手压住右下角。")
+        self.assertEqual([Path(i).name for i in task["input"]["referenced_image_paths"]],["样本 #1.png","a.png"])
+        self.assertIn("左手压住右下角",task["input"]["prompt"])
+        self.assertNotIn(str(self.r),task["input"]["prompt"])
+        shutil.copyfile(self.r/"stills/b.png",task["destination"])
+        f=task["verify"]["image"]
+        drama.approve(self.r,"P02",f,sha(self.r/f),"捏住衣角","测试信号",23)
+        _,_,fields,image,_=takes.prepare(self.r,"P02")
+        self.assertEqual(image,(self.r/f).read_bytes())
+        self.assertIn("接触",fields["prompt"])
+        self.assertIn(self.note,fields["prompt"])
+        self.assertNotIn("visual_review",load(self.plan)["shots"][1])
+
+    def test_input_binding_is_not_a_script_change(self):
+        p=load(self.plan)
+        first=p["shots"][0]
+        before=board.authorship(p),performance.scope(self.r,p,first)
+        self.approve(None)
+        p=load(self.plan)
+        self.assertIn("input_record",p["shots"][0])
+        self.assertEqual(before,(board.authorship(p),performance.scope(self.r,p,p["shots"][0])))
+
+    def test_new_shot_inherits_only_the_scene_start(self):
+        self.accept()
+        opts=self.clean_join()
+        f=opts["image"]
+        drama.approve(self.r,"P02",f,sha(self.r/f),"手势","测试",23)
+        p=load(self.plan)
+        p["shots"].append(dict(p["shots"][0],id="P03",after="P02"))
+        refs=visual.context(self.r,p,p["shots"][2])["refs"]
+        self.assertEqual([x["file"] for x in refs],["inputs/样本 #1.png","stills/a.png"])
+
+    def test_precise_pose_is_opt_in_and_always_last(self):
+        self.accept()
+        task=anchors.prepare(self.r,"P02",23,"new",guide=True)
+        self.assertEqual([Path(i).name for i in task["input"]["referenced_image_paths"]],["样本 #1.png","a.png","new-pose.png"])
+        self.assertIn("仅用于衔接",task["input"]["prompt"])
+
+    def test_refuse_same_pixels_with_different_compression(self):
+        self.accept()
+        task=anchors.prepare(self.r,"P02",23,"copy")
+        pose=self.r/task["verify"]["join"]
+        run("ffmpeg","-v","error","-i",pose,"-compression_level","0","-frames:v","1",task["destination"])
+        self.assertNotEqual(sha(pose),sha(task["destination"]))
+        with self.assertRaisesRegex(ValueError,"重新编码"):
+            drama.approve(self.r,"P02",task["verify"]["image"],sha(task["destination"]),"抽帧","转码",23)
+
+    def test_refuse_unchanged_scene_image(self):
+        self.accept()
+        task=anchors.prepare(self.r,"P02",23,"copy")
+        shutil.copyfile(self.r/"stills/a.png",task["destination"])
+        with self.assertRaisesRegex(ValueError,"外观参考"):
+            self.sheet("dup",**task["verify"])
+
+    def test_cannot_promote_pose_to_original(self):
+        self.accept()
+        link=self.link()
+        plan=load(self.plan)
+        plan["references"][0]["image"]=link["image"]
+        save(self.plan,plan,True)
+        with self.assertRaisesRegex(ValueError,"独立外观"):
+            anchors.prepare(self.r,"P02",23,"new",join=link["image"])
+
+    def test_old_approved_direct_frame_cannot_start_new_order(self):
+        from unittest.mock import patch
+        self.accept()
+        opts=self.link()
+        self.sheet("old",**opts)
+        proof=visual.mark(self.r,"old","keep","旧版已核")
+        p=load(self.plan)
+        p["shots"][1].update(image=opts["image"],visual_review=proof,checked="已核",
+            approved_sha256=sha(self.r/opts["image"]),from_take_sha256=sha(self.film),handoff="f23")
+        save(self.plan,p,True)
+        self.assertTrue(visual.input_id(self.r,p,p["shots"][1]))  # old receipts readable
+        with patch.object(takes,"call",side_effect=AssertionError("contacted provider")) as net:
+            with self.assertRaisesRegex(ValueError,"anchor"):
+                takes.submit(self.r,"P02","T02","old","5")
+            net.assert_not_called()
+        self.assertEqual(len(load(self.plan)["orders"]),1)
+
+    def test_revalidate_recipe_before_sending(self):
+        self.accept()
+        opts=self.clean_join()
+        f=opts["image"]
+        drama.approve(self.r,"P02",f,sha(self.r/f),"手势","测试",23)
+        rec=anchors.manifest(self.r,f)
+        a=load(rec)
+        a["prompt"]="改为使用其他参考"
+        save(rec,a,True)
+        with self.assertRaisesRegex(ValueError,"生成要求"):
+            takes.prepare(self.r,"P02")
+        rec.unlink()
+        with self.assertRaisesRegex(ValueError,"anchor"):
+            takes.prepare(self.r,"P02")
+
+    def test_prepare_obeys_approved_range_and_refuses_overwrite(self):
+        self.accept([2,24])
+        with self.assertRaisesRegex(ValueError,"区间"):
+            anchors.prepare(self.r,"P02",24,"new")
+        anchors.prepare(self.r,"P02",23,"new")
+        with self.assertRaisesRegex(ValueError,"文件名"):
+            anchors.prepare(self.r,"P02",23,"new")
+        with self.assertRaisesRegex(ValueError,"只对"):
+            anchors.prepare(self.r,"P01",23,"another")
+
+    def test_unsettled_is_blocked_even_before_image_brief(self):
+        self.accept()
+        p=load(self.plan)
+        p["orders"].append(dict(shot="P02",state="pending"))
+        save(self.plan,p,True)
+        with self.assertRaisesRegex(ValueError,"未决"):
+            anchors.prepare(self.r,"P02",23,"new")
 
 
 if __name__ == "__main__":

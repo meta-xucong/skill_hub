@@ -154,7 +154,7 @@ def audit(path, plan=None):
                     performance.accepted(root,plan,source)
                 if source.get("visual_input") or source.get("visual_review"):
                     visual.valid_take(root,plan,source)
-                    row["usable_frames"]=source["visual_review"].get("use")
+                    row["usable_frames"]=(source.get("visual_review") or {}).get("use")
             except (OSError,ValueError,KeyError) as err:
                 hold.append(str(err))
             row["result"]="resolve" if hold else "reuse"
@@ -173,6 +173,10 @@ def audit(path, plan=None):
             note=visual.direction(plan,s)
             if note and note not in actual:
                 actual="画面要求，不念出。"+note+"\n"+actual
+                stamp=hashlib.sha256(actual.encode("utf8")).hexdigest()
+            if mode=="first_frame" and (s.get("after") or note):
+                import anchors
+                actual=anchors.in_motion(actual)
                 stamp=hashlib.sha256(actual.encode("utf8")).hexdigest()
             row.update(send_prompt=actual,prompt_sha256=stamp)
             hold.extend(issues)
@@ -204,9 +208,10 @@ def audit(path, plan=None):
                         hold.append("核看本图，填写 checked 并绑定本次 approved_sha256")
             else:
                 insist(not s.get("image"),f"{tag} 文生视频模式仍带图，请核实用户意图")
-            if visual.needed(plan,s) and (root/"project.json").is_file() and (mode!="first_frame" or s.get("image")):
+            linked = parent and mode=="first_frame"
+            if (linked or ((root/"project.json").is_file() and visual.needed(plan,s))) and (mode!="first_frame" or s.get("image")):
                 try:
-                    row["visual_input"]=visual.input_id(root,plan,s)
+                    row["visual_input"]=visual.input_id(root,plan,s,new_order=True)
                 except (OSError,ValueError,KeyError) as err:
                     hold.append("先核对画面依据。"+str(err))
             key = fingerprint([mode,plan.get("route"),plan.get("model"),plan.get("resolution"),

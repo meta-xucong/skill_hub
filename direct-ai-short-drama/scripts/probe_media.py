@@ -170,5 +170,5 @@ def render(motion):
         execute(node(), motion/"node_modules/@remotion/cli/remotion-cli.js", "render",
                 temp/"index.jsx", "Drama", out, "--public-dir="+str(public),
                 "--codec=h264", "--audio-codec=aac", "--log=error", "--concurrency=1",
-                cwd=motion, timeout=120)
+                cwd=motion, timeout=420)
         return decode(out, captions=True) + " · 两组中文像素不同，末段已退字幕"

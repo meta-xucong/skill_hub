@@ -87,6 +87,8 @@ def prepare(root,k):
     s=next(z for z in p["shots"] if z["id"]==k)
     insist(s["mode"]=="first_frame" and p["model"]==MODEL and p["route"]=="wokey-direct" and not s.get("options"),
            "此模块只处理直接授权的 Wokey Grok 1.5 单图视频，不代替 Studio 付款或忽略额外选项")
+    if s.get("after"):
+        insist(visual.input_id(root,p,s,new_order=True)==row.get("visual_input"),"续拍首帧依据已改变")
     image=media(root,s["image"]).read_bytes()
     insist(image.startswith(b"\x89PNG\r\n\x1a\n") and len(image)<=25*1024**2 and hashlib.sha256(image).hexdigest()==row["image_sha256"],"首帧须为核过的 PNG")
     prompt=row["send_prompt"]
@@ -280,10 +282,13 @@ def review(root,attempt,verdict,reason,expected,listening=None,look=None,screen=
                     qa=dialogue_qa.check(root,j,listening)
                 insist(qa["take_sha256"]==expected and not qa["holds"],"听审未通过。"+"，".join(qa["holds"]))
                 j["listening"]=qa
-            if reserved and not look and j.get("visual_review"):
+            if reserved and not look and (j.get("visual_review") or j.get("take_binding")):
                 visual.valid_take(root,p,j)
-            elif look or j.get("visual_input") or visual.needed(p,shot):
+            elif look:
                 j["visual_review"]=visual.confirm(root,look,visual.take_data(root,p,j))
+            elif j.get("visual_input") or visual.needed(p,shot):
+                j["take_binding"]=fingerprint(visual.take_data(root,p,j))
+                visual.check_drift(root,{"binding":j["take_binding"]})
         j.update(state=verdict,review=text1(reason))
         if verdict=="shortlisted":j["candidate_note"]=j["review"]
         return sync(root,j,select=verdict=="accepted")

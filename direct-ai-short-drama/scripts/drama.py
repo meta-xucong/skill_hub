@@ -4,7 +4,7 @@ from pathlib import Path
 from project import compiler_dir
 from project import state, load, read, save, safeid, rev, text1, lock, local, media, sha, insist, file, HERE,HOME, fingerprint
 from local_media import report, cli, main_stream,streams,ratio
-import source,board,takes,cut,slate,still,preflight,dialogue_qa,voice_context,final_listen,visual,performance
+import anchors,source,board,takes,cut,slate,still,preflight,dialogue_qa,voice_context,final_listen,visual,performance
 
 def summarize(root):
     meta=state(root)
@@ -63,10 +63,21 @@ def approve(root,k,path,digest,note,provider,frame,look=None):
         insist(v and str(v.get("nb_read_frames"))=="1" and f.suffix.lower()==".png" and v["codec_name"]=="png","需单幅 PNG")
         insist(abs(v["width"]/v["height"]/float(ratio(p["ratio"]))-1)<=.01,"首帧画幅不符")
         if look or visual.needed(p,s):
-            _,doc=visual.read_sheet(root,look)
-            data=doc["data"]
-            join=data["origin"]["file"] if data.get("rebuilt") else None
-            s["visual_review"]=visual.confirm(root,look,visual.candidate(root,p,s,path,frame,join))
+            join=None
+            if anchors.active(s):
+                recipe=anchors.manifest(root,path)
+                insist(recipe.is_file(),"续拍先执行 anchor，动作帧不直接送拍")
+                join=load(recipe)["pose"]
+            data=visual.candidate(root,p,s,path,frame,join)
+            anchors.require(s,data)
+            if look:
+                s["visual_review"]=visual.confirm(root,look,data)
+                s.pop("input_record",None)
+            else:
+                record=dict(binding=fingerprint(data), frame=frame, join=join)
+                visual.check_drift(root,record)
+                s["input_record"]=record
+                s.pop("visual_review",None)
         if s.get("after"):
             insist(frame is not None,"请指定上游视频实际帧号")
             parent=next((z for z in slate.audit(root/"plan.json")["shots"] if z["id"]==s["after"]),{})
@@ -116,6 +127,7 @@ def main():
     q=action("studio","version");q.add_argument("--old-sha");q.add_argument("--script",action="store_true")
     action("compare","snapshot").add_argument("--plan",type=Path)
     action("frame","video index dest").add_argument("--fit",help="例如 720x1280。等比放大或缩小后居中裁切到项目画幅")
+    anchors.options(action)
     visual.options(action)
     performance.options(action)
     q=action("approve","shot image sha note provider")
@@ -191,6 +203,9 @@ def main():
         elif cmd=="use-play":r=performance.use_play(root,args.version,int(args.index))
         elif cmd=="screen":r=performance.screen(root,args.version,args.part,args.take,args.edit,args.video)
         elif cmd=="screen-mark":r=performance.mark(root,args.version,args.verdict,args.note,args.take)
+        elif cmd=="anchor":
+            r=anchors.prepare(root,args.shot,int(args.frame),args.output,layout=args.layout,
+                              guide=args.pose_guide,join=args.join)
         elif cmd=="visual":r=visual.make(root,args)
         elif cmd=="visual-rebuild":r=visual.rebuild(root,args.version,args.output)
         elif cmd=="visual-mark":r=visual.mark(root,args.version,args.verdict,args.note,args.use)

@@ -188,7 +188,11 @@ def deliver(root,v,label,rendered,note,listened=None,look=None,screen=None):
     if look or timeline.get("visual_required") or any(visual.needed(plan,visual.find(plan,k)) for k in used):
         insist({a["id"] for a in approval["shots"] if a["result"]=="reuse"} >= used,
                "入剪回片或外观依据已改变，先复核")
-        visual_receipt=visual.confirm(root,look,visual.edit_data(root,plan,v,rendered))
+        current=visual.edit_data(root,plan,v,rendered)
+        if look:
+            visual_receipt=visual.confirm(root,look,current)
+        else:
+            visual.check_drift(root,{"binding":visual.fingerprint(current)})
     acting=None
     if screen or timeline.get("performance_required") or any(visual.find(plan,k).get("performance_note") for k in used):
         insist({a["id"] for a in approval["shots"] if a["result"]=="reuse"} >= used,

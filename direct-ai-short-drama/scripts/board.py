@@ -15,7 +15,7 @@ def task_digest(p,k):
 
 def authorship(p):
     # Billing and first-frame approvals are not revisions to Studio's script.
-    skip={"visual_review","image","image_provenance","checked","approved_sha256","from_take_sha256","handoff","use_attempt","change"}
+    skip={"visual_review","input_record","image","image_provenance","checked","approved_sha256","from_take_sha256","handoff","use_attempt","change"}
     keys=("title","ratio","treatment","locked_to","locked_copy","throughline","performance","sound","look",
           "deliverable","capability","scenes","risk","continuity","cast")
     if "visual_note" in p:keys+=("visual_note",)
@@ -132,6 +132,10 @@ def build(root,version):
             still=dict(prompt="\n".join(desc),refs=refs,destination="stills/"+k+"-"+version+".png")
         batches.append(dict(id=k,panels=[m["id"] for m in parts],image_task=still,after=s.get("after"),
                             task_sha256=task_digest(p,k),result=send["result"]))
+        if s["mode"]=="first_frame" and s.get("after") and send["result"]!="reuse":
+            batches[-1]["continuation"]=dict(command="anchor", parent=s["after"],
+                layout=s.get("still") or s["start"], pose_guide=False,
+                next="按实际动作写开场位置。用原始外观依据生成单幅首帧，原始抽帧只用于动作。")
     head=["# Scene plan — "+title,"","## Film","- throughline: "+through,
         "- timing: "+("locked" if p.get("locked_to") else "estimated"),
         "- deliverable: "+text1(p.get("deliverable","MP4，原声与同版中文字幕")),

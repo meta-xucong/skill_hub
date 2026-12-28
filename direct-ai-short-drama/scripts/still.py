@@ -7,7 +7,7 @@ def task(root,version,k):
     from board import task_digest
     p=load(root/"plan.json")
     shot=next((x for x in info["work"] if x["id"]==k),None)
-    insist(shot and shot.get("image_task"),"无需生成首帧或应接上游画面")
+    insist(shot and shot.get("image_task"),"无需生成首帧，续拍请用 anchor 从原始依据重建")
     insist(shot["task_sha256"]==task_digest(p,k) and not any(o["shot"]==k and o["state"] in
            ("unknown","retrieved","shortlisted","accepted","pending") for o in p.get("orders",[])),"镜头或参考已改变，或已有在途和可用回片，先复查")
     job=shot["image_task"]
