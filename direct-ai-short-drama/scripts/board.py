@@ -5,17 +5,20 @@ from itertools import groupby
 from pathlib import Path
 from project import rev, load, save, sha, media, text1, safeid, insist, state, fingerprint, file,read
 from slate import audit, record, money
-import dialogue, voice_context
+import dialogue, voice_context, visual
 
 def task_digest(p,k):
     s=next(i for i in p["shots"] if i["id"]==k)
-    return fingerprint([p["ratio"],p.get("look"),p.get("cast"),p.get("references"),p.get("continuity"),s])
+    parts=[p["ratio"],p.get("look"),p.get("cast"),p.get("references"),p.get("continuity"),s]
+    if "visual_note" in p:parts.append(p["visual_note"])
+    return fingerprint(parts)
 
 def authorship(p):
     # Billing and first-frame approvals are not revisions to Studio's script.
-    skip={"image","image_provenance","checked","approved_sha256","from_take_sha256","handoff","use_attempt","change"}
+    skip={"visual_review","image","image_provenance","checked","approved_sha256","from_take_sha256","handoff","use_attempt","change"}
     keys=("title","ratio","treatment","locked_to","locked_copy","throughline","performance","sound","look",
           "deliverable","capability","scenes","risk","continuity","cast")
+    if "visual_note" in p:keys+=("visual_note",)
     if "voice_notes" in p:keys+=("voice_notes",)
     return fingerprint([{k:p.get(k) for k in keys},[{k:v for k,v in s.items() if k not in skip} for s in p["shots"]]])
 
@@ -85,6 +88,8 @@ def build(root,version):
             indexes=sub.get("line_ids",list(range(len(lines))) if len(parts)==1 else [])
             spoken.extend(indexes)
             picture=text1(sub.get("picture") or " → ".join((s["start"],s["action"],s["end"])))
+            look=visual.direction(p,s)
+            if look:picture+=" · "+look
             method=sub.get("source",s.get("medium","supplied" if s["mode"]=="reuse" else "generated"))
             insist(method in ("authored","mixed","generated","supplied","stock"),"未识别素材类型")
             # Studio keeps the audience words in Dialogue and the acting notes in Delivery.
@@ -103,7 +108,8 @@ def build(root,version):
                         if cue:cues.append(when+b["speaker"]+" "+text1(cue))
                 if cues:
                     script.append("Delivery: "+"。".join(cues)+"。")
-            script.extend(["Screen intent: "+text1(sub.get("screen_intent") or s.get("screen_intent") or s["action"]),""])
+            intent=text1(sub.get("screen_intent") or s.get("screen_intent") or s["action"])
+            script.extend(["Screen intent: "+intent+(" · "+look if look else ""),""])
             cards.append(dict(scene=scene,id=sid,k=k,label=text1(sub["label"]),start=fmt(cursor),end=fmt(cursor+secs),
                 line=" ".join(lines[i] for i in indexes),picture=picture,source=method,
                 camera=text1(sub.get("camera",s["camera"])),sound=sound))
@@ -115,6 +121,7 @@ def build(root,version):
         still=None
         if s["mode"]=="first_frame" and not s.get("after") and send["result"]!="reuse" and not s.get("image"):
             desc=[text1(p.get("look","自然光写实")),"单张 "+p["ratio"]+" 场景开场画面。",text1(s["camera"])]
+            if visual.direction(p,s):desc.append(visual.direction(p,s))
             desc+=[text1(n)+"，"+text1(p["cast"][n]) for n in s.get("people",[])]
             desc += [text1(s.get("still") or s["start"]),"保留自然比例、空间、道具和动作余量。每个角色只出现一次。无字幕、水印、多格或三视图排版。"]
             still=dict(prompt="\n".join(desc),refs=refs,destination="stills/"+k+"-"+version+".png")
@@ -186,6 +193,8 @@ def compiler(root,k,out,plugin):
     names=s.get("people",[])
     subject=" ".join([n+" "+p["cast"][n] for n in names]) or s["label"]
     guard=p["continuity"]
+    look=visual.direction(p,s)
+    if look:guard+=" "+look
     lines=[]
     language=s.get("language") or p.get("language")
     for b in row.get("dialogue",{}).get("beats",[]):

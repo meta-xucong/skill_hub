@@ -4,21 +4,21 @@ from pathlib import Path
 from project import compiler_dir
 from project import state, load, read, save, safeid, rev, text1, lock, local, media, sha, insist, file, HERE,HOME, fingerprint
 from local_media import report, cli, main_stream,streams,ratio
-import source,board,takes,cut,slate,still,preflight,dialogue_qa,voice_context,final_listen
+import source,board,takes,cut,slate,still,preflight,dialogue_qa,voice_context,final_listen,visual
 
 def summarize(root):
     meta=state(root)
     plan=load(root/"plan.json")
     result=slate.audit(root/"plan.json") if plan["shots"] else None
     facts={}
-    for gate,pattern in {"final_listening":"reviews/*/mix.json","analysis":"*/evidence.json","boards":"*/tasks.json","reviews":"*/*.audit.json","edits":"*/technical.json","delivery":"*/sha256.json"}.items():
+    for gate,pattern in {"visual_reviews":"reviews/*/decision.json","final_listening":"reviews/*/mix.json","analysis":"*/evidence.json","boards":"*/tasks.json","reviews":"*/*.audit.json","edits":"*/technical.json","delivery":"*/sha256.json"}.items():
         facts[gate]=[p.relative_to(root).as_posix() for p in sorted((root/gate).glob(pattern))]
     openjobs={j["attempt"]:j["state"] for j in takes.receipts(root) if j["state"] in ("pending","unknown","retrieved")}
     current=[dict(id=s["id"],status=s["result"],hold=s["hold"]+s["warnings"]) for s in result["shots"]] if result else []
     freezes=result["freeze"] if result else []
     if (root/"private/project.lock").exists():nextstep="核对项目锁及原单，不重复启动"
     elif freezes:nextstep="先处理回单或余额问题"
-    elif openjobs:nextstep="查取原单或验片"
+    elif openjobs:nextstep="查取原单，按画面对照和实际听审验片"
     elif not current:nextstep="复核参考并写 plan.json"
     elif not facts["boards"]:nextstep="编排分镜，核对 Studio 计划"
     elif any(not x["status"]=="reuse" for x in current):nextstep="核对首帧、试拍或采购记录"
@@ -49,7 +49,7 @@ def reverse(root,version,src):
         lines.append("")
     dest=save(folder/"reverse.md","\n".join(lines))
     return dict(checked_intervals=len(rows),file=str(dest),limit="核对区间与字段，内容须按原片看听")
-def approve(root,k,path,digest,note,provider,frame):
+def approve(root,k,path,digest,note,provider,frame,look=None):
     with lock(root):
         p=load(root/"plan.json")
         s=next((z for z in p["shots"] if z["id"]==k),None)
@@ -60,13 +60,16 @@ def approve(root,k,path,digest,note,provider,frame):
         v=main_stream(probe(f,"-count_frames","-show_streams")["streams"],"video")
         insist(v and str(v.get("nb_read_frames"))=="1" and f.suffix.lower()==".png" and v["codec_name"]=="png","需单幅 PNG")
         insist(abs(v["width"]/v["height"]/float(ratio(p["ratio"]))-1)<=.01,"首帧画幅不符")
+        if look or visual.needed(p,s):
+            _,doc=visual.read_sheet(root,look)
+            data=doc["data"]
+            join=data["origin"]["file"] if data.get("rebuilt") else None
+            s["visual_review"]=visual.confirm(root,look,visual.candidate(root,p,s,path,frame,join))
         if s.get("after"):
             insist(frame is not None,"请指定上游视频实际帧号")
             parent=next((z for z in slate.audit(root/"plan.json")["shots"] if z["id"]==s["after"]),{})
             insist(parent.get("result")=="reuse","先验收上游")
-            origin=load(f.with_suffix(".origin.json"))
-            insist(origin["from_take_sha256"]==parent["take_sha256"] and origin["frame"]==frame
-                and origin["image_sha256"]==digest,"上游帧与本图不符")
+            insist(parent["take_sha256"]==data["parent_sha256"],"上游帧与本图不符")
             s.update(handoff=f"f{frame} "+text1(note),from_take_sha256=parent["take_sha256"])
         s.update(image=f.relative_to(root).as_posix(),approved_sha256=digest,checked=text1(note),image_provenance=text1(provider))
         save(root/"plan.json",p,True)
@@ -111,7 +114,10 @@ def main():
     q=action("studio","version");q.add_argument("--old-sha");q.add_argument("--script",action="store_true")
     action("compare","snapshot").add_argument("--plan",type=Path)
     action("frame","video index dest").add_argument("--fit",help="例如 720x1280。等比放大或缩小后居中裁切到项目画幅")
-    action("approve","shot image sha note provider").add_argument("--frame",type=int)
+    visual.options(action)
+    q=action("approve","shot image sha note provider")
+    q.add_argument("--frame",type=int)
+    q.add_argument("--visual")
     action("compile","shot version").add_argument("--compiler",type=Path,default=compiler_dir())
     action("quote","shot")
     q=action("submit","shot attempt");q.add_argument("--verified-request",required=True);q.add_argument("--authorized-total-usd",required=True)
@@ -123,14 +129,18 @@ def main():
     voice_reel.options(action("voice-reel","version"))
     action("audition","attempt version")
     action("check-voice","attempt sheet")
-    action("review","attempt verdict sha note").add_argument("--listening",type=Path)
+    q=action("review","attempt verdict sha note")
+    q.add_argument("--listening",type=Path)
+    q.add_argument("--visual")
     action("settle","attempt amount note").add_argument("--cleared",action="store_true")
     action("edit","version edl")
     q=action("verify","version video")
     q.add_argument("--before",type=Path)
     q.add_argument("--listen",help="在技术检查通过后从实际成片提取本地终混听审版")
     action("listen-final","version video review")
-    action("deliver","version label video note").add_argument("--listened",help="指定实际听过的终混版本，在说明中写听审结论")
+    q=action("deliver","version label video note")
+    q.add_argument("--visual")
+    q.add_argument("--listened",help="指定实际听过的终混版本，在说明中写听审结论")
     args=par.parse_args()
     root=args.root.resolve()
     cmd=args.cmd
@@ -172,7 +182,10 @@ def main():
         elif cmd=="studio":r=studio(root,args.version,args.old_sha,args.script)
         elif cmd=="frame":r=source.take_frame(media(root,args.video),int(args.index),local(root,args.dest),
                                                 args.fit,load(root/"plan.json")["ratio"] if args.fit else None)
-        elif cmd=="approve":r=approve(root,safeid(args.shot),args.image,args.sha,args.note,args.provider,args.frame)
+        elif cmd=="visual":r=visual.make(root,args)
+        elif cmd=="visual-rebuild":r=visual.rebuild(root,args.version,args.output)
+        elif cmd=="visual-mark":r=visual.mark(root,args.version,args.verdict,args.note,args.use)
+        elif cmd=="approve":r=approve(root,safeid(args.shot),args.image,args.sha,args.note,args.provider,args.frame,args.visual)
         elif cmd=="compile":r=board.compiler(root,safeid(args.shot),rev(root,"reviews",args.version),args.compiler)
         elif cmd=="quote":r=takes.quote(root,safeid(args.shot))
         elif cmd=="submit":r=takes.submit(root,safeid(args.shot),safeid(args.attempt),args.verified_request,args.authorized_total_usd)
@@ -192,7 +205,7 @@ def main():
             r=dialogue_qa.check(root,j,file(args.sheet))
             report(r)
             return 0 if r["ready_for_review"] else 1
-        elif cmd=="review":r=takes.review(root,args.attempt,args.verdict,args.note,args.sha,args.listening)
+        elif cmd=="review":r=takes.review(root,args.attempt,args.verdict,args.note,args.sha,args.listening,args.visual)
         elif cmd=="settle":r=takes.settle(root,args.attempt,args.amount,args.note,args.cleared)
         elif cmd=="edit":r=cut.build(root,args.version,file(args.edl))
         elif cmd=="verify":
@@ -201,6 +214,6 @@ def main():
                 report(r)
                 return 1
         elif cmd=="listen-final":r=final_listen.make(root,args.version,args.video,args.review)
-        elif cmd=="deliver":r=cut.deliver(root,args.version,args.label,args.video,args.note,args.listened)
+        elif cmd=="deliver":r=cut.deliver(root,args.version,args.label,args.video,args.note,args.listened,args.visual)
     report(r)
 if __name__=="__main__": sys.exit(cli(main))

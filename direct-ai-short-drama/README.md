@@ -2,6 +2,8 @@
 
 `direct-ai-short-drama` 从一条参考片出发，拆解镜头和声音，用自己的角色重新编排故事。可以只做分镜、续拍缺失的镜头，或在保留画面的情况下精修一句对白。
 
+有多镜头衔接或参考图时，按[画面对照与接戏](references/visual.md)让每次续拍保留最初的外观依据。可以单独换接点、重建首帧或只用通过的片段。视觉判断由审片者完成，工具负责对应文件、出处和剪辑范围。
+
 ## 先把完整环境装好
 
 **完整制作需要 Remotion 技能和运行环境、OpenMontage Studio 和 MCP 连接、配套 Grok 编译器、Python、Node.js、FFmpeg、ffprobe、中文字体与对应生成服务。** 单独复制技能或跑通离线示例不能验证完整制作环境。
@@ -10,7 +12,7 @@
 
 > 请从 https://github.com/meta-xucong/skill_hub 获取 direct-ai-short-drama，先读它的 references/install.md。替我检查并装好全部前置程序、Remotion 技能与渲染环境、OpenMontage Studio 和 MCP、Grok 编译器、听写和生成入口。实际试渲中文声画，重开会话复查连接，按项报告通过和缺失。只在需要我登录、授权或安全填写凭据时找我。不要下单或上传素材。
 
-2.6.0 在仓库根目录提供下列安装入口。先按指南准备 Python 3.10+、pip、Node.js、npm、FFmpeg、ffprobe 和中文字体。命令安装短剧技能、配套编译器和本地依赖，准备浏览器并实测渲染。宿主技能、Studio 登录及 MCP 和生成入口由接手的 AI 继续配置验收。
+2.7.0 在仓库根目录提供下列安装入口。先按指南准备 Python 3.10+、pip、Node.js、npm、FFmpeg、ffprobe 和中文字体。命令安装短剧技能、配套编译器和本地依赖，准备浏览器并实测渲染。宿主技能、Studio 登录及 MCP 和生成入口由接手的 AI 继续配置验收。
 
 ```shell
 python -B direct-ai-short-drama/scripts/install_codex.py --full --asr

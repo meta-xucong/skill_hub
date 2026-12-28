@@ -63,10 +63,11 @@ python -B $d $p voice-reel line01 --anchor inputs/approved.wav 0 2.6 --part take
 直连订单保留可追溯的听审记录。下列命令由代理分步执行。先原速听 WAV，不看字幕，听清实际说出的字和变化，带上前后句。回看原画和原混音，找发音与动作对应的时刻，留意只有声音没有口型、错人开口、剪掉起音和尾字的地方。转写可以帮助定位，不能替耳听。画外声和有意的反应镜头按剧情判断。
 
 ```powershell
+# 涉及外观核对时另按 visual.md 实看并标记 take01，无需画面对照时可省略 --visual
 python -B $d $p audition T01 listen01
 $sheet = Join-Path $p 'reviews\listen01\T01.listen.json'
 python -B $d $p check-voice T01 $sheet
-python -B $d $p review T01 accepted $sha '本次真实验收结论' --listening $sheet
+python -B $d $p review T01 accepted $sha '本次真实验收结论' --listening $sheet --visual take01
 ```
 
 用第一条产生的听审单记录实际听到的内容、原声秒数与声画判断，再执行后两条。验收绑定原片与当时的订单，缺段、错词、未听看或表演未通过都不能按通过接收。`check-voice` 返回 0 代表可供验收，1 代表待复核，2 代表执行或输入错误。描述声学差异不等于认可。落选素材如实记为 rejected，无关回片用 unrelated。Studio 和旧片沿用已有记录，不补造订单。
@@ -86,10 +87,10 @@ python -B $d $p listen-final v01 edits/v01/motion.mp4 mix01
 
 按对白顺序核对合并或拆开的字幕。署名冲突、换词、无字幕或对白盖在反打上时先听原片，保留必要的画外音。按需要修改后用新版本名再听。重新导出、修改字幕、剪点、读音或声线要求都会使旧听审失配。
 
-确认本版后，在原有的交付说明里写下实际听到的关键变化和仍未解决的问题。用已有技术报告与同一成片交付。
+确认本版后，在原有的交付说明里写下实际听到的关键变化和仍未解决的问题。用已有技术报告与同一成片交付。涉及外观核对时，也要附上同一导出文件的[画面对照](visual.md)版本。
 
 ```powershell
-python -B $d $p deliver v01 release01 edits/v01/motion.mp4 $reviewNote --listened mix01
+python -B $d $p deliver v01 release01 edits/v01/motion.mp4 $reviewNote --listened mix01 --visual export01
 ```
 
 交付目录的 `listened.json` 只关联本次版本和文件指纹。试听文件、角色文字与原始样声留在本地。技术通过不能证明已听，未关联的旧工程如实显示未关联。

@@ -3,6 +3,7 @@ import http.client, os, json, uuid, re, time, shutil, hashlib
 from decimal import Decimal
 from project import safeid, now, sha, load, save, insist, state, media, file, text1, fingerprint, lock, local
 from slate import audit, money
+import visual
 from local_media import streams, main_stream
 from pathlib import Path
 HOST="api.wokey.ai"
@@ -170,6 +171,7 @@ def submit(root,k,attempt,ack,budget):
         j=dict(shot=k,attempt=attempt,state="unknown",request=fp,fingerprint=r["fingerprint"],quote=q,
                started=now(),image_sha256=r["image_sha256"],prompt_sha256=r["prompt_sha256"],
                voice_plan=r.get("dialogue"))
+        if r.get("visual_input"):j["visual_input"]=r["visual_input"]
         save(private,j)
         sync(root,j)
         try:
@@ -219,7 +221,7 @@ def poll(root,attempt):
                  duplicate_of=[z["attempt"] for z in receipts(root) if z.get("sha256")==h and z["attempt"]!=attempt])
         return sync(root,j)
 
-def review(root,attempt,verdict,reason,expected,listening=None):
+def review(root,attempt,verdict,reason,expected,listening=None,look=None):
     with lock(root):
         private,_,out=paths(root,attempt)
         j=load(private)
@@ -232,6 +234,9 @@ def review(root,attempt,verdict,reason,expected,listening=None):
                 qa=dialogue_qa.check(root,j,listening)
                 insist(qa["take_sha256"]==expected and not qa["holds"],"听审未通过。"+"，".join(qa["holds"]))
                 j["listening"]=qa
+            p=load(root/"plan.json")
+            if look or j.get("visual_input") or visual.needed(p,visual.find(p,j["shot"])):
+                j["visual_review"]=visual.confirm(root,look,visual.take_data(root,p,j))
         j.update(state=verdict,review=text1(reason))
         return sync(root,j)
 

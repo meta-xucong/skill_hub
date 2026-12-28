@@ -78,6 +78,7 @@ def inspect_take(root, obj):
 
 
 def audit(path, plan=None):
+    import visual
     path = file(path)
     root = path.parent
     if plan is None:plan = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -148,6 +149,9 @@ def audit(path, plan=None):
                         hold.append("缺本次原声听审通过记录，恢复对应回单")
             try:
                 row["take_sha256"]=inspect_take(root,source)
+                if source.get("visual_input") or source.get("visual_review"):
+                    visual.valid_take(root,plan,source)
+                    row["usable_frames"]=source["visual_review"].get("use")
             except (OSError,ValueError) as err:
                 hold.append(str(err))
             row["result"]="resolve" if hold else "reuse"
@@ -163,6 +167,10 @@ def audit(path, plan=None):
             block=[]
             row["draft"]=draft(plan,s,warn,voice,block)
             actual,stamp,issues=dialogue.final_text(s,row["draft"],"\n".join(block),voice)
+            note=visual.direction(plan,s)
+            if note and note not in actual:
+                actual="画面要求，不念出。"+note+"\n"+actual
+                stamp=hashlib.sha256(actual.encode("utf8")).hexdigest()
             row.update(send_prompt=actual,prompt_sha256=stamp)
             hold.extend(issues)
             row["prompt_issues"]=issues
@@ -193,6 +201,11 @@ def audit(path, plan=None):
                         hold.append("核看本图，填写 checked 并绑定本次 approved_sha256")
             else:
                 insist(not s.get("image"),f"{tag} 文生视频模式仍带图，请核实用户意图")
+            if visual.needed(plan,s) and (root/"project.json").is_file() and (mode!="first_frame" or s.get("image")):
+                try:
+                    row["visual_input"]=visual.input_id(root,plan,s)
+                except (OSError,ValueError,KeyError) as err:
+                    hold.append("先核对画面依据。"+str(err))
             key = fingerprint([mode,plan.get("route"),plan.get("model"),plan.get("resolution"),
                                str(ar),row["seconds"],row["send_prompt"],row.get("image_sha256"),s.get("options",{})])
             row["fingerprint"]=key

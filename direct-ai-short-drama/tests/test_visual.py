@@ -1,0 +1,318 @@
+"""Black-box picture review tests with tiny locally generated test signals. No network."""
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
+import board, cut, drama, slate, source, takes, visual
+from project import HOME, init, load, read, save, sha
+from local_media import run
+
+
+class Review(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        cls.film = root/"raw.mp4"
+        run("ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=320x180:rate=24:duration=2",
+            "-f","lavfi","-i","sine=frequency=440:sample_rate=48000:duration=2",
+            "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-n",cls.film)
+        for i in range(3):
+            run("ffmpeg","-v","error","-i",cls.film,"-vf",f"select=eq(n\\,{i*5})",
+                "-frames:v","1","-n",root/f"f{i}.png")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.r = Path(temp.name)/"布料"
+        init(self.r,"暗纹","16:9")
+        for i,key in enumerate(["inputs/样本 #1.png","stills/a.png","stills/b.png"]):
+            shutil.copyfile(self.film.parent/f"f{i}.png",self.r/key)
+        p=load(HOME/"references/sample-plan.json")
+        self.note="布料表面能看出交错的经纬，翻面时允许出现内衬。"
+        p.update(model=takes.MODEL,route="wokey-direct",resolution="720p",title="暗纹",
+                 look="明亮的窗边",continuity="保持铜扣方向",cast={},sound="布料窸窣声",
+                 throughline="打开盒盖，查看布面。",visual_note=self.note,
+                 references=[dict(role="样布 <tag>",image="inputs/样本 #1.png")])
+        for s in p["shots"]:
+            s.update(label="暗纹",people=[],lines=[],start="样布在木盒里",action="样布被翻起",
+                     end="露出内衬",camera="固定近景",final_prompt="缓缓翻转样布。")
+        p["shots"][1].update(after="P01",final_prompt="将样布放回木盒。")
+        self.plan=self.r/"plan.json"
+        save(self.plan,p,True)
+
+    def sheet(self,v,**kwargs):
+        opts=dict(version=v,shot=None,image=None,take=None,video=None,edit=None,join=None,frame=None,at=None)
+        opts.update(kwargs)
+        return visual.make(self.r,SimpleNamespace(**opts))
+
+    def front(self,v="a",decision="keep"):
+        self.sheet(v,shot="P01",image="stills/a.png")
+        return visual.mark(self.r,v,decision,"测试信号首帧与输入版本相同")
+
+    def approve(self,version="a"):
+        return drama.approve(self.r,"P01","stills/a.png",sha(self.r/"stills/a.png"),"首帧测试","测试信号",None,version)
+
+    def ready(self):
+        self.front()
+        self.approve()
+        _,row,fields,_,req=takes.prepare(self.r,"P01")
+        shutil.copyfile(self.film,self.r/"takes/T01.mp4")
+        job=dict(attempt="T01",shot="P01",state="retrieved",file="takes/T01.mp4",sha256=sha(self.film),
+                 has_audio=True,request=req,fingerprint=row["fingerprint"],image_sha256=row["image_sha256"],
+                 visual_input=row["visual_input"],voice_plan=None,usd="0")
+        takes.sync(self.r,job)
+        return job
+
+    def accept(self,use=None):
+        self.ready()
+        self.sheet("t",take="T01",at=[2,23,35])
+        visual.mark(self.r,"t","keep","测试信号区间已核",use)
+        return takes.review(self.r,"T01","accepted","测试回片",sha(self.film),look="t")
+
+    def link(self,n=23):
+        source.take_frame(self.film,n,self.r/"stills/link.png")
+        return dict(shot="P02",frame=n,image="stills/link.png")
+
+    def row(self,i=0):
+        return slate.audit(self.plan)["shots"][i]
+
+    def test_ref_requires_review(self):
+        with self.assertRaisesRegex(ValueError,"缺画面对照"):
+            self.approve(None)
+        self.assertNotIn("image",load(self.plan)["shots"][0])
+
+    def test_previously_approved_cannot_override_drift(self):
+        self.front()
+        self.approve()
+        self.front("new","drift")
+        with self.assertRaisesRegex(ValueError,"偏离"):
+            takes.prepare(self.r,"P01")
+        with self.assertRaisesRegex(ValueError,"偏离"):
+            self.approve("new")
+
+    def test_note_reaches_scene_first_frame_and_final_request(self):
+        board.build(self.r,"b")
+        folder=self.r/"boards/b"
+        for name in ("SCRIPT.md","SCENE_PLAN.md","tasks.json"):
+            self.assertIn(self.note,read(folder/name))
+        self.front()
+        self.approve()
+        _,row,fields,_,_=takes.prepare(self.r,"P01")
+        self.assertEqual(fields["prompt"].count(self.note),1)
+        self.assertEqual(row["send_prompt"],fields["prompt"])
+        self.assertNotIn("样本 #1",fields["prompt"])
+        self.assertIn("缓缓翻转",fields["prompt"])
+        self.assertEqual(board.authorship(load(self.plan)),load(folder/"tasks.json")["author_sha256"])
+
+    def test_local_note_changes_target_shot(self):
+        p=load(self.plan)
+        p["shots"][0]["visual_note"]="露出内衬时，允许亮度自然改变。"
+        save(self.plan,p,True)
+        self.assertIn("允许亮度",self.row()["send_prompt"])
+        self.assertIn(self.note,self.row(1)["send_prompt"])
+        p["shots"][0]["visual_note"]="https://example.invalid/image.png"
+        with self.assertRaisesRegex(ValueError,"画面意图"):
+            visual.direction(p,p["shots"][0])
+
+    def test_reference_replacement_blocks_send(self):
+        self.front()
+        self.approve()
+        shutil.copyfile(self.r/"stills/b.png",self.r/"inputs/样本 #1.png")
+        with self.assertRaisesRegex(ValueError,"原始依据"):
+            takes.prepare(self.r,"P01")
+
+    def test_changed_context_blocks_old_decision(self):
+        self.front()
+        p=load(self.plan)
+        p["shots"][0]["action"]="盒子滑落，铜扣弹开"
+        save(self.plan,p,True)
+        with self.assertRaisesRegex(ValueError,"对象已改变"):
+            self.approve()
+
+    def test_review_page_files_and_escaping(self):
+        self.sheet("a",shot="P01",image="stills/a.png")
+        page=self.r/"reviews/a/index.html"
+        self.assertIn("&lt;tag&gt;",read(page))
+        self.assertIn("%231.png",read(page))
+        page.write_text("changed",encoding="utf8")
+        with self.assertRaisesRegex(ValueError,"已改变"):
+            visual.mark(self.r,"a","keep","未检测到图像变化")
+
+    def test_take_requires_matching_review(self):
+        job=self.ready()
+        for look in [None,"a"]:
+            with self.assertRaises(ValueError):
+                takes.review(self.r,"T01","accepted","验收",job["sha256"],look=look)
+        self.assertEqual(load(self.plan)["orders"][0]["state"],"retrieved")
+        self.assertEqual(takes.review(self.r,"T01","rejected","画面有误",job["sha256"])["state"],"rejected")
+
+    def test_incomplete_segment_review(self):
+        self.ready()
+        report=self.sheet("t",take="T01",at=[6])
+        self.assertEqual(report["frames"],[0,6,24,47])
+        with self.assertRaisesRegex(ValueError,"出帧不含"):
+            visual.mark(self.r,"t","keep","仅前半段",[6,24])
+        with self.assertRaisesRegex(ValueError,"出帧不含"):
+            visual.mark(self.r,"t","drift","停用所有帧",[6,25])
+
+    def test_cannot_widen_approved_span(self):
+        self.accept([2,24])
+        p=load(self.plan)
+        p["orders"][0]["visual_review"]["use"]=[0,48]
+        save(self.plan,p,True)
+        self.assertEqual(self.row()["result"],"resolve")
+
+    def test_handoff_limit_exclusive(self):
+        self.accept([2,24])
+        with self.assertRaisesRegex(ValueError,"超出看画"):
+            self.sheet("join",**self.link(24))
+
+    def test_real_handoff_and_scene_start(self):
+        self.accept([2,24])
+        self.sheet("join",**self.link())
+        d=load(self.r/"reviews/join/visual.json")["data"]
+        self.assertEqual([a["file"] for a in d["refs"]],["inputs/样本 #1.png","stills/a.png"])
+        visual.mark(self.r,"join","keep","真实接点与原始信号同版")
+        f="stills/link.png"
+        drama.approve(self.r,"P02",f,sha(self.r/f),"真实抽帧","FFmpeg",23,"join")
+        self.assertEqual(self.row(1)["result"],"candidate")
+
+    def test_rebuilt_start_separates_action_from_new_image(self):
+        self.accept()
+        opts=self.link()
+        opts.update(join=opts["image"],image="stills/b.png")
+        self.sheet("join",**opts)
+        visual.mark(self.r,"join","keep","动作来源可追溯，首图另有来源")
+        drama.approve(self.r,"P02",opts["image"],sha(self.r/opts["image"]),"换图测试","重建测试信号",23,"join")
+        row=self.row(1)
+        self.assertEqual(row["result"],"candidate",row["hold"])
+        self.assertEqual(row["image_sha256"],sha(self.r/"stills/b.png"))
+        shutil.copyfile(self.r/"stills/a.png",self.r/"stills/link.png")
+        self.assertEqual(self.row(1)["result"],"resolve")
+
+    def test_cannot_relabel_or_swap_real_frame(self):
+        self.accept()
+        opts=self.link()
+        with self.assertRaisesRegex(ValueError,"上游实帧"):
+            self.sheet("notreal",**dict(opts,frame=22))
+        with self.assertRaisesRegex(ValueError,"重建图"):
+            self.sheet("same",**dict(opts,join=opts["image"]))
+
+    def edl(self,start,stop):
+        data=dict(fps=24,width=320,height=180,clips=[{"id":"P01","in":start,"out":stop}])
+        return save(self.r/"edl.json",data)
+
+    def test_cut_enforces_interval(self):
+        self.accept([2,36])
+        with self.assertRaisesRegex(ValueError,"超出看画"):
+            cut.build(self.r,"cut1",self.edl(2,37))
+
+    def test_cut_to_final_with_real_decode(self):
+        self.accept([2,36])
+        res=cut.build(self.r,"m",self.edl(2,36))
+        self.assertEqual(res["technical"],"pass")
+        file="edits/m/film.mp4"
+        with self.assertRaisesRegex(ValueError,"缺画面对照"):
+            cut.deliver(self.r,"m","missing",file,"本地测试")
+        self.sheet("export",edit="m",video=file,at=[9])
+        doc=load(self.r/"reviews/export/visual.json")
+        pairs=visual.panels(doc["data"],[9])
+        self.assertEqual([a["frame"] for a in pairs[0][2] if "frame" in a],[11,9])
+        visual.mark(self.r,"export","keep","实际成片与测试信号接点对应")
+        cut.deliver(self.r,"m","ok",file,"已核",look="export")
+        self.assertEqual(sha(self.r/"delivery/ok/film.mp4"),sha(self.r/file))
+        self.assertEqual(load(self.r/"delivery/ok/visual.json")["version"],"export")
+        timeline=self.r/"edits/m/timeline.json"
+        d=load(timeline)
+        d["cuts"][0]["source_in"]=3
+        save(timeline,d,True)
+        with self.assertRaisesRegex(ValueError,"对象已改变"):
+            cut.deliver(self.r,"m","stale",file,"换剪点",look="export")
+        shutil.copyfile(self.film,self.r/file)
+        with self.assertRaisesRegex(ValueError,"已改变"):
+            visual.read_sheet(self.r,"export")
+
+    def test_no_reference_no_chain_remains_lightweight(self):
+        p=load(self.plan)
+        p["references"]=[]
+        del p["visual_note"]
+        p["shots"]=p["shots"][:1]
+        save(self.plan,p,True)
+        self.approve(None)
+        self.assertEqual(self.row()["result"],"candidate")
+
+    def test_first_frame_alone_anchors_reference_free_chain(self):
+        p=load(self.plan)
+        p["references"]=[]
+        del p["visual_note"]
+        save(self.plan,p,True)
+        self.accept()
+        self.sheet("join",**self.link())
+        self.assertEqual(load(self.r/"reviews/join/visual.json")["data"]["refs"][0]["file"],"stills/a.png")
+
+    def test_stale_take_cannot_enter_film(self):
+        self.accept()
+        shutil.copyfile(self.r/"stills/b.png",self.r/"stills/a.png")
+        self.assertEqual(self.row()["result"],"resolve")
+
+    def test_incorrect_frame_range(self):
+        self.ready()
+        with self.assertRaisesRegex(ValueError,"抽帧范围"):
+            self.sheet("outside",take="T01",at=[48])
+
+    def test_rebuild_is_local_and_distinguishes_roles(self):
+        self.accept()
+        opts=self.link()
+        self.sheet("bad",**opts)
+        visual.mark(self.r,"bad","drift","翻转时布面纹理糊在一起")
+        task=visual.rebuild(self.r,"bad","newStill")
+        params=task["input"]
+        self.assertIn(self.note,params["prompt"])
+        self.assertIn("糊在一起",params["prompt"])
+        self.assertIn("仅用于衔接",params["prompt"])
+        self.assertEqual([Path(f).name for f in params["referenced_image_paths"]],["样本 #1.png","a.png","link.png"])
+        self.assertFalse(Path(task["destination"]).exists())
+        self.assertEqual(task["verify"]["join"],opts["image"])
+        self.assertEqual(task["verify"]["frame"],23)
+        self.assertFalse(task["pending_or_kept"])
+        with self.assertRaisesRegex(ValueError,"文件名"):
+            visual.rebuild(self.r,"bad","a")
+        shutil.copyfile(self.r/"stills/b.png",task["destination"])
+        self.sheet("new",**task["verify"])
+        self.assertTrue(load(self.r/"reviews/new/visual.json")["data"]["rebuilt"])
+
+    def test_rebuild_refuses_pass_or_stale_intent(self):
+        self.front()
+        with self.assertRaisesRegex(ValueError,"偏离"):
+            visual.rebuild(self.r,"a","new")
+        self.front("bad","drift")
+        p=load(self.plan)
+        p["visual_note"]="偏光镜下才出现的纹理"
+        save(self.plan,p,True)
+        with self.assertRaisesRegex(ValueError,"依据已变"):
+            visual.rebuild(self.r,"bad","new")
+
+    def test_changed_handoff_review_stops_later_submission(self):
+        self.accept()
+        opts=self.link()
+        self.sheet("first",**opts)
+        visual.mark(self.r,"first","keep","静帧取景正常")
+        drama.approve(self.r,"P02",opts["image"],sha(self.r/opts["image"]),"手势清晰","抽帧",23,"first")
+        self.assertEqual(self.row(1)["result"],"candidate")
+        self.sheet("later",**opts)
+        visual.mark(self.r,"later","drift","回放后发现物件在手中变形")
+        with self.assertRaisesRegex(ValueError,"偏离"):
+            takes.prepare(self.r,"P02")
+
+
+if __name__ == "__main__":
+    unittest.main()
