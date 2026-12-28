@@ -5,7 +5,7 @@ from itertools import groupby
 from pathlib import Path
 from project import rev, load, save, sha, media, text1, safeid, insist, state, fingerprint, file,read
 from slate import audit, record, money
-import dialogue
+import dialogue, voice_context
 
 def task_digest(p,k):
     s=next(i for i in p["shots"] if i["id"]==k)
@@ -16,6 +16,7 @@ def authorship(p):
     skip={"image","image_provenance","checked","approved_sha256","from_take_sha256","handoff","use_attempt","change"}
     keys=("title","ratio","treatment","locked_to","locked_copy","throughline","performance","sound","look",
           "deliverable","capability","scenes","risk","continuity","cast")
+    if "voice_notes" in p:keys+=("voice_notes",)
     return fingerprint([{k:p.get(k) for k in keys},[{k:v for k,v in s.items() if k not in skip} for s in p["shots"]]])
 
 def fmt(t):
@@ -51,7 +52,7 @@ def inspect_board(snapshot, source=None):
     return dict(scenes=len(groups),panels=len(panels),unassigned=missing,seconds=prior,timing_compared=bool(source))
 
 def build(root,version):
-    p=load(root/"plan.json")
+    p=voice_context.resolved(root,load(root/"plan.json"))
     check=audit(root/"plan.json",p)
     insist(p["ratio"]==state(root)["ratio"],"项目画幅和拍摄计划不符")
     title=text1(p["title"])
@@ -73,7 +74,7 @@ def build(root,version):
         spoken=[]
         voice=results[k].get("dialogue")
         if not voice and lines:
-            voice=dialogue.plan(dict(s,seconds=s.get("seconds",sum(float(u["seconds"]) for u in parts))))
+            voice=dialogue.plan(dict(s,seconds=s.get("seconds",sum(float(u["seconds"]) for u in parts))),p.get("voice_notes"))
         begin=cursor
         for sub in parts:
             sid=sub["id"]
@@ -98,7 +99,7 @@ def build(root,version):
                     if b["line_index"] in indexes:
                         when=(f"{float(begin)+b['start']:.2f}–{float(begin)+b['end']:.2f} 秒 "
                               if "spoken_s" in b else "")
-                        cue="，".join(x.rstrip("。，") for x in [b.get("timing"),b["subtext"],b["delivery"],b["reaction"]] if x)
+                        cue="，".join(x.rstrip("。，") for x in [b.get("timing"),b["subtext"],dialogue.delivery(b),b["reaction"]] if x)
                         if cue:cues.append(when+b["speaker"]+" "+text1(cue))
                 if cues:
                     script.append("Delivery: "+"。".join(cues)+"。")
@@ -177,7 +178,7 @@ def build(root,version):
         dialogue_timing={s["id"]:s["dialogue"]["timing"] for s in check["shots"] if s.get("dialogue")})
 
 def compiler(root,k,out,plugin):
-    p=load(root/"plan.json")
+    p=voice_context.resolved(root,load(root/"plan.json"))
     row=next((s for s in audit(root/"plan.json",p)["shots"] if s["id"]==k),{})
     insist(row.get("result")=="candidate","先解决镜头待审项。"+"，".join(row.get("hold",[])+row.get("warnings",[])))
     s=next(s for s in p["shots"] if s["id"]==k)
@@ -193,7 +194,7 @@ def compiler(root,k,out,plugin):
             precondition=b["timing"],subtext=b["subtext"],
             vocal_delivery=b["delivery"],facial_cues=[b["face"]] if b["face"] else (["画外声，画内人物不代说这句"] if b["off"] else []),
             listener_response=b["reaction"],forbidden_readings=b["avoid"],
-            **{fld:b[fld] for fld in ("cps","pause_before_s","spoken_s") if fld in b}))
+            **{fld:b[fld] for fld in ("cps","pause_before_s","spoken_s","voice_note","reading") if fld in b}))
     sec=int(s["seconds"])
     insist(sec==float(s["seconds"]),"此适配器的请求时长需为整秒，剪辑时间另计")
     span=min(sec,dialogue.clock(s))

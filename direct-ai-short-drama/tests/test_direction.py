@@ -28,6 +28,56 @@ class PlanTests(unittest.TestCase):
     def split(self):
         self.l['beats']=[dict(text='您听，',cue='轻声提醒'),dict(text='它又走了。',cue='声音稍高，手停住',pitch='up')]
         return self.l['beats']
+    def test_voice_directions_travel_to_delivery(self):
+        self.p['voice_notes']={'修表师':'温厚的中年声，笑意很轻'}
+        self.split()[1]['reading']='走指走时，读 zǒu'
+        row=self.check()
+        self.assertEqual(row['result'],'candidate')
+        self.assertEqual(row['send_prompt'].count(self.p['voice_notes']['修表师']),1)
+        self.assertIn('走指走时',row['send_prompt'])
+        self.assertEqual(row['send_prompt'].count(self.l['say']),1)
+        board.build(self.root,'v')
+        script=(self.root/'boards/v/SCRIPT.md').read_text('utf8')
+        self.assertEqual(script.count(self.l['say']),1)
+        self.assertIn('走指走时',script)
+        self.assertIn('温厚的中年声',script)
+        self.p['voice_notes']['修表师']='轻哑的老年声'
+        self.check()
+        with self.assertRaises(ValueError):
+            drama.studio(self.root,'v',None,True)
+
+    def test_custom_prompt_cannot_drop_voice(self):
+        self.l.pop('cue')
+        self.s['final_prompt']=self.l['say']
+        self.p['voice_notes']={'修表师':'低沉的中年声'}
+        self.assertEqual(self.check()['result'],'resolve')
+        del self.p['voice_notes']
+        self.l['reading']='听，读 tīng'
+        self.assertEqual(self.check()['result'],'resolve')
+        self.s['final_prompt']='取出怀表。{{dialogue}}'
+        self.assertEqual(self.check()['result'],'candidate')
+
+    def test_series_scope_applies_to_both_routes(self):
+        settings=load(self.root/'project.json')
+        settings['voice_defaults']={'修表师':'老人的声音很轻','旁白':'只属于画外'}
+        save(self.root/'project.json',settings,True)
+        shot=self.check()
+        self.assertIn('老人的声音很轻',shot['send_prompt'])
+        self.assertNotIn('只属于画外',shot['send_prompt'])
+        board.build(self.root,'s')
+        script=(self.root/'boards/s/SCRIPT.md').read_text('utf8')
+        self.assertIn('老人的声音很轻',script)
+        self.assertNotIn('只属于画外',script)
+        drama.studio(self.root,'s',None,True)
+        settings['voice_defaults']['修表师']='重新确认的音色'
+        save(self.root/'project.json',settings,True)
+        self.assertNotEqual(self.check()['prompt_sha256'],shot['prompt_sha256'])
+        with self.assertRaises(ValueError):drama.studio(self.root,'s',None,True)
+        self.p['voice_notes']={'修表师':'用户改为青年声'}
+        result=self.check()
+        self.assertIn('用户改为青年声',result['send_prompt'])
+        self.assertNotIn('重新确认的音色',result['send_prompt'])
+
     def test_no_implicit_emotion(self):
         self.l.pop('cue')
         r=self.check()
@@ -224,8 +274,18 @@ class PlanTests(unittest.TestCase):
             w.setparams((1,2,48000,0,'NONE',''))
             w.writeframes(array.array('h',[int((3000 if t<20000 else 6000)*math.sin(t*2*math.pi*173/48000)) for t in range(48000)]).tobytes())
         before=sha(a)
-        with patch.dict(sys.modules,{'parselmouth':None}):
+        # Only mask Praat. Restoring the entire module cache after a first
+        # NumPy import can unload its native extension and break later tests.
+        missing=object()
+        previous=sys.modules.get('parselmouth',missing)
+        sys.modules['parselmouth']=None
+        try:
             result=compare_takes.make(self.root,'B',[['inputs/声音.wav',0,.3,.6,1]])
+        finally:
+            if previous is missing:
+                sys.modules.pop('parselmouth',None)
+            else:
+                sys.modules['parselmouth']=previous
         spans=load(result['measurements'])[0]['spans']
         self.assertAlmostEqual(spans[1]['delta_db'],6.02,delta=.05)
         self.assertAlmostEqual(spans[1]['gap_s'],.3)

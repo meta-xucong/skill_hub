@@ -4,14 +4,14 @@ from pathlib import Path
 from project import compiler_dir
 from project import state, load, read, save, safeid, rev, text1, lock, local, media, sha, insist, file, HERE,HOME, fingerprint
 from local_media import report, cli, main_stream,streams,ratio
-import source,board,takes,cut,slate,still,preflight,dialogue_qa
+import source,board,takes,cut,slate,still,preflight,dialogue_qa,voice_context,final_listen
 
 def summarize(root):
     meta=state(root)
     plan=load(root/"plan.json")
     result=slate.audit(root/"plan.json") if plan["shots"] else None
     facts={}
-    for gate,pattern in {"analysis":"*/evidence.json","boards":"*/tasks.json","reviews":"*/*.audit.json","edits":"*/technical.json","delivery":"*/sha256.json"}.items():
+    for gate,pattern in {"final_listening":"reviews/*/mix.json","analysis":"*/evidence.json","boards":"*/tasks.json","reviews":"*/*.audit.json","edits":"*/technical.json","delivery":"*/sha256.json"}.items():
         facts[gate]=[p.relative_to(root).as_posix() for p in sorted((root/gate).glob(pattern))]
     openjobs={j["attempt"]:j["state"] for j in takes.receipts(root) if j["state"] in ("pending","unknown","retrieved")}
     current=[dict(id=s["id"],status=s["result"],hold=s["hold"]+s["warnings"]) for s in result["shots"]] if result else []
@@ -25,7 +25,7 @@ def summarize(root):
     elif not facts["edits"]:nextstep="按原片入出点编写剪辑表"
     elif not facts["delivery"]:nextstep="核对当前剪辑、最终渲染、看听后打包"
     else:nextstep="已有交付，核对版本与用户最新要求"
-    return dict(title=meta["title"],preflight=preflight.summary(root),files=facts,shots=current,open_orders=openjobs,freeze=freezes,
+    return dict(title=meta["title"],voices=voice_context.summary(root,plan),preflight=preflight.summary(root),files=facts,shots=current,open_orders=openjobs,freeze=freezes,
                 reported_usd=result and result["settled_known"],unpriced=result and result["unsettled_or_unreported"],local_hint=nextstep)
 
 def reverse(root,version,src):
@@ -77,7 +77,7 @@ def studio(root,version,old_sha,script=False):
     path=folder/("SCRIPT.md" if script else "SCENE_PLAN.md")
     tasks=load(folder/"tasks.json")
     if "author_sha256" in tasks:
-        insist(tasks["author_sha256"]==board.authorship(load(root/"plan.json")),"当前导演稿已经修改，重新生成板上剧本和分镜")
+        insist(tasks["author_sha256"]==board.authorship(voice_context.resolved(root,load(root/"plan.json"))),"当前导演稿已经修改，重新生成板上剧本和分镜")
     insist(not tasks.get("dialogue_holds"),"请先处理对白预演待审项再准备 Studio 文档")
     insist(sha(path)==tasks.get("script_sha256" if script else "board_sha256"),"计划已修改，核对后生成新修订")
     insist(not old_sha or re.fullmatch(r"[0-9a-f]{64}",old_sha),"修订需原文 SHA256")
@@ -97,6 +97,7 @@ def main():
         return c
     q=action("init","title");q.add_argument("--ratio",default="16:9")
     q.add_argument("--full",action="store_true",help="完整制作，启用付费前的环境与制作绑定检查")
+    q.add_argument("--voices-from",type=Path,help="只沿用指定项目或 JSON 中的角色声线文字")
     preflight.options(action("preflight"))
     action("host-target")
     action("status")
@@ -118,13 +119,18 @@ def main():
     q=action("compare-takes","version")
     q.add_argument("--part",action="append",nargs="+",required=True,metavar="FILE_OR_SECONDS",
                    help="项目内媒体文件，后跟任意对起止秒数。重复 --part 比较不同演法或剪辑")
+    import voice_reel
+    voice_reel.options(action("voice-reel","version"))
     action("audition","attempt version")
     action("check-voice","attempt sheet")
     action("review","attempt verdict sha note").add_argument("--listening",type=Path)
     action("settle","attempt amount note").add_argument("--cleared",action="store_true")
     action("edit","version edl")
-    action("verify","version video").add_argument("--before",type=Path)
-    action("deliver","version label video note")
+    q=action("verify","version video")
+    q.add_argument("--before",type=Path)
+    q.add_argument("--listen",help="在技术检查通过后从实际成片提取本地终混听审版")
+    action("listen-final","version video review")
+    action("deliver","version label video note").add_argument("--listened",help="指定实际听过的终混版本，在说明中写听审结论")
     args=par.parse_args()
     root=args.root.resolve()
     cmd=args.cmd
@@ -135,7 +141,11 @@ def main():
     if cmd=="init":
         from project import init
         preflight.storage(root,0.001)
+        notes=voice_context.inherit(args.voices_from) if args.voices_from else None
         r=init(root,args.title,args.ratio)
+        if notes:
+            save(root/"project.json",dict(state(root),voice_defaults=notes),True)
+            r["voice_defaults"]=notes
         if args.full:
             save(root/"project.json",dict(state(root),full=True),True)
             r["next"]="完整制作已启用。先按 references/preflight.md 运行宿主检测与 preflight --record"
@@ -175,6 +185,7 @@ def main():
         elif cmd=="compare-takes":
             from compare_takes import make
             r=make(root,args.version,args.part)
+        elif cmd=="voice-reel":r=voice_reel.make(root,args)
         elif cmd=="audition":r=dialogue_qa.audition(root,safeid(args.attempt),args.version)
         elif cmd=="check-voice":
             j=load(takes.paths(root,args.attempt)[0])
@@ -184,7 +195,12 @@ def main():
         elif cmd=="review":r=takes.review(root,args.attempt,args.verdict,args.note,args.sha,args.listening)
         elif cmd=="settle":r=takes.settle(root,args.attempt,args.amount,args.note,args.cleared)
         elif cmd=="edit":r=cut.build(root,args.version,file(args.edl))
-        elif cmd=="verify":r=cut.verify(root,args.version,args.video,args.before)
-        elif cmd=="deliver":r=cut.deliver(root,args.version,args.label,args.video,args.note)
+        elif cmd=="verify":
+            r=cut.verify(root,args.version,args.video,args.before,args.listen)
+            if r["technical"]!="pass":
+                report(r)
+                return 1
+        elif cmd=="listen-final":r=final_listen.make(root,args.version,args.video,args.review)
+        elif cmd=="deliver":r=cut.deliver(root,args.version,args.label,args.video,args.note,args.listened)
     report(r)
 if __name__=="__main__": sys.exit(cli(main))

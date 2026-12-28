@@ -7,25 +7,30 @@ from local_media import run, probe, main_stream
 from project import rev, save, media, sha, insist, read, HOME
 
 
-def describe(root, args):
-    name, *marks = args
-    insist(marks and len(marks) % 2 == 0, "每段提供成对的起止秒数")
+def tracks(root, name):
     src = media(root, name)
     data = probe(src, "-show_format", "-show_streams")
     audio, video = (main_stream(data["streams"], k) for k in ("audio", "video"))
     insist(audio or video, "素材没有可用的声画轨")
+    base = float(data["format"].get("start_time", 0))
+    offset = float((audio or video).get("start_time", base)) - base
+    return src, audio, video, offset, data["format"]
+
+
+def describe(root, args):
+    name, *marks = args
+    insist(marks and len(marks) % 2 == 0, "每段提供成对的起止秒数")
+    src, audio, video, offset, fmt = tracks(root, name)
     times = [number(t, "选段时间") for t in marks]
     windows = list(zip(times[::2], times[1::2]))
     insist(all(s < e for s,e in windows) and times == sorted(times), "选段倒置或重叠")
     # Same timebase as audition (audio sample zero). A silent take uses video zero.
-    base = float(data["format"].get("start_time", 0))
     track = audio or video
-    offset = float(track.get("start_time", base)) - base
     start, end = times[0], times[-1]
     if track.get("duration") is not None:
         insist(end <= float(track["duration"])+.001, "选段超过所用主轨")
-    elif data["format"].get("duration") is not None:
-        insist(end+offset <= float(data["format"]["duration"])+.001, "选段超出素材")
+    elif fmt.get("duration") is not None:
+        insist(end+offset <= float(fmt["duration"])+.001, "选段超出素材")
     return src, audio, video, start, end, offset, windows
 
 
@@ -57,6 +62,20 @@ def preview(path, target, a, v, start, end, offset):
     return frames
 
 
+def contour(pitch,start,end):
+    """Descriptive only. Keep gaps where unvoiced, never interpolate a tone."""
+    if pitch is None:
+        return None
+    import numpy as np
+    t,f = pitch
+    result = []
+    bounds = np.linspace(start,end,7)
+    for a,b in zip(bounds,bounds[1:]):
+        voiced = f[(t>=a)&(t<b)&(f>0)&np.isfinite(f)]
+        result.append(round(float(np.median(voiced)),1) if len(voiced)>=3 else None)
+    return result
+
+
 def make(root, version, parts):
     sources = [describe(root, part) for part in parts]
     folder = rev(root,"reviews",version)
@@ -76,6 +95,7 @@ def make(root, version, parts):
             item = dict(start=s,end=e,duration=round(e-s,4),gap_s=None if not prev else round(s-prev["end"],4))
             if a:
                 item.update(acoustic(raw,pitch,s-start,e-start))
+                item["pitch_trace_hz"] = contour(pitch,s-start,e-start)
                 if prev:
                     relative(item,prev)
             clip["spans"].append(item)

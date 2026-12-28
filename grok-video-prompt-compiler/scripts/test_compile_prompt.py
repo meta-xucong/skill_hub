@@ -845,3 +845,74 @@ if __name__ == "__main__":
         test()
         print(f"PASS {test.__name__}")
     print(f"{len(tests)} tests passed")
+
+
+def _speech_spec():
+    spec = example_spec("complex-outfit")
+    beat = {"id": "who", "speaker": "lead", "line": "还伞。", "priority": "important",
+            "source_evidence": "She brings the umbrella back.", "voice_note": "warm and slightly grainy",
+            "reading": "还 is huán, to return", "vocal_delivery": "half laughing"}
+    spec["performance"] = {"dialogue_beats": [beat]}
+    return spec, beat
+
+
+def test_directions_separate_from_spoken_text():
+    spec, beat = _speech_spec()
+    result = compile_scene(spec)
+    assert result["prompt"].count(beat["line"]) == 1
+    for key in ("voice_note", "reading"):
+        assert result["prompt"].count(beat[key]) == 1
+        assert any(beat[key] in step for step in result["qa_checklist"])
+
+
+def test_invalid_voice_and_reading_rejected():
+    for key in ("voice_note", "reading"):
+        for value in ("", None, "main.wav", "https://invalid.local", ["bad"], "a\nb"):
+            spec, beat = _speech_spec()
+            beat[key] = value
+            try:
+                compile_scene(spec)
+            except SpecError as exc:
+                assert key in str(exc)
+            else:
+                raise AssertionError("non-text, empty or media directions cannot be sent")
+
+
+def test_no_silent_drop_of_directed_ambient_dialogue():
+    spec, beat = _speech_spec()
+    beat["priority"] = "ambient"
+    try:
+        compile_scene(spec)
+    except SpecError as exc:
+        assert "ambient" in str(exc)
+    else:
+        raise AssertionError("ambient dialogue drops the voice direction")
+
+
+def test_voice_follows_the_right_actor_after_an_interruption():
+    spec, beat = _speech_spec()
+    other = dict(beat, id="answer", speaker="other", line="谢谢。")
+    later = dict(beat, id="later", line="明天见。")
+    for extra in [other, later]:
+        del extra["voice_note"]
+        del extra["reading"]
+    spec["performance"]["dialogue_beats"].extend([other, later])
+    result = compile_scene(spec)
+    assert result["prompt"].count(beat["voice_note"]) == 1
+    checks = [line for line in result["qa_checklist"] if beat["voice_note"] in line]
+    assert len(checks)==2
+    assert any("later" in line for line in checks)
+    assert not any("answer" in line for line in checks)
+    assert sum(beat["reading"] in line for line in result["qa_checklist"]) == 1
+
+
+def test_local_sample_is_never_a_spoken_direction():
+    for value in ["mix.flac", "cue.ogg", "relative/audio.opus", "{{dialogue}}", "a\x00b"]:
+        spec, beat = _speech_spec()
+        beat["voice_note"] = value
+        try:
+            compile_scene(spec)
+        except SpecError as exc:
+            assert "voice_note" in str(exc)
+        else:
+            raise AssertionError("unexpected input accepted")

@@ -345,6 +345,14 @@ def validate_spec(spec: dict[str, Any]) -> None:
         for field in ("facial_cues", "forbidden_readings"):
             if field in beat and not isinstance(beat.get(field), list):
                 raise SpecError(f"performance.dialogue_beats[{index}].{field} must be an array")
+        for field in ("voice_note", "reading"):
+            if field in beat:
+                val = beat[field]
+                if (not isinstance(val, str) or not val.strip() or "\n" in val or "\r" in val
+                    or re.search(r"(?i)(?:[\x00-\x1f]|\{\{dialogue\}\}|https?://|\bfile:|[a-z]:[\\/]|(?:^|\s)(?:/|\.\.?[\\/]|\\\\)|\.(?:wav|mp3|m4a|mp4|flac|aac|ogg|opus|wma|aiff|mkv|mov|webm)\b|\bBearer\s+\S+|\bsk-[\w-]{16,})",val)):
+                    raise SpecError(f"performance.dialogue_beats[{index}].{field} must be a short direction, not a file")
+                if priority == "ambient":
+                    raise SpecError(f"performance.dialogue_beats[{index}] cannot drop {field} as ambient")
         if priority == "critical" and not _text(beat.get("vocal_delivery")):
             raise SpecError(f"performance.dialogue_beats[{index}].vocal_delivery is required for critical dialogue")
 
@@ -911,6 +919,10 @@ def _performance_clauses(performance: dict[str, Any] | None) -> list[str]:
         subtext = _text(beat.get("subtext"))
         if subtext:
             clause += f" Subtext: {subtext}."
+        if beat.get("voice_note"):
+            clause += f" Voice identity for {speaker} (direction only): {_text(beat['voice_note'])}."
+        if beat.get("reading"):
+            clause += f" Pronunciation direction only, do not speak the instruction: {_text(beat['reading'])}."
         vocal_delivery = _text(beat.get("vocal_delivery"))
         if vocal_delivery:
             clause += f" Voice: {vocal_delivery}."
@@ -1207,10 +1219,19 @@ def compile_scene(spec: dict[str, Any]) -> dict[str, Any]:
             f"Check performance arc {arc['id']}: {_text(arc.get('subject'))} visibly moves from "
             f"{_text(arc.get('start_state'))} to {_text(arc.get('end_state'))}; do not accept a generic or forbidden reading."
         )
+    voices = {}
     for beat in _dialogue_beats(performance):
         priority = _text(beat.get("priority"), "important").lower()
         if priority not in {"critical", "important"}:
             continue
+        if beat.get("reading"):
+            qa.append(f"Listen to the actual reading in context for {beat['id']}: {beat['reading']}. Verify it by ear even if the transcript matches.")
+        who = _text(beat.get("speaker"))
+        if beat.get("voice_note"):
+            voices[who] = _text(beat["voice_note"])
+        if who in voices:
+            qa.append(f"At {beat['id']}, listen for {who}'s established voice across cuts: {voices[who]}. "
+                      "Use a reference only when confirmed. Check the exported mix.")
         qa.append(
             f"Check dialogue beat {beat['id']}: {_text(beat.get('speaker'))} delivers \"{_text(beat.get('line'))}\" "
             f"in context. Listen at original speed and check any visible speaker and listener against the intended performance."
