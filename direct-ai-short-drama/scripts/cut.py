@@ -4,7 +4,7 @@ from pathlib import Path
 from local_media import run, streams, main_stream, ratio, sha
 from project import media, load, save, safeid, rev, local, text1, insist, HOME, HERE, file
 from slate import audit
-import final_listen, visual
+import final_listen, visual, performance
 
 def integer(x):
     insist(type(x)==int and x>=0,"帧以非负整数计")
@@ -70,6 +70,8 @@ def build(root,version,edl):
         lo,hi=map(integer,[clip["in"],clip["out"]])
         insist(lo<hi<=int(v["nb_frames"]),name+" 入出帧错误")
         visual.interval(chosen,lo,hi)
+        if chosen.get("performance") or chosen.get("screening") or refs[name].get("performance_note"):
+            timeline["performance_required"]=True
         if chosen.get("visual_input") or visual.needed(p,refs[name]):
             timeline["visual_required"]=True
         hold=integer(clip.get("freeze_frames",0))
@@ -103,7 +105,9 @@ def build(root,version,edl):
                 offset=float(audio.get("start_time",0))-float(v.get("start_time",0))
                 st=round(48000*(float(lo/rate)-offset))+int(clip.get("audio_shift_samples",0))
                 af.append(f'[{j}:{audio["index"]}]aresample=48000,aformat=channel_layouts=stereo,atrim=start_sample={max(0,st)},asetpts=PTS-STARTPTS,adelay={max(0,-st)}S:all=1,volume={db(clip.get("gain",0))}dB,apad=whole_len={samples},atrim=end_sample={samples}[a{i}]')
-        ranges.append("file '"+fname+"'")
+        # The MP4 format duration can round to milliseconds. Give concat the
+        # exact cut length to avoid a timestamp jump at non-integral seconds.
+        ranges.append("file '"+fname+"'\n"+f"duration {n/fps:.9f}")
     timeline["frames"]=cursor
     samples=round(48000*cursor/fps)
     if master:
@@ -165,7 +169,7 @@ def verify(root,v,rendered,base=None,listen=None):
         result["next"]="技术检查通过。对实际导出运行 listen-final，听完并复看后再交付。"
     return result
 
-def deliver(root,v,label,rendered,note,listened=None,look=None):
+def deliver(root,v,label,rendered,note,listened=None,look=None,screen=None):
     folder=local(root,"edits/"+safeid(v))
     video=media(root,rendered)
     report=folder/(safeid(video.stem)+".qa.json")
@@ -185,6 +189,11 @@ def deliver(root,v,label,rendered,note,listened=None,look=None):
         insist({a["id"] for a in approval["shots"] if a["result"]=="reuse"} >= used,
                "入剪回片或外观依据已改变，先复核")
         visual_receipt=visual.confirm(root,look,visual.edit_data(root,plan,v,rendered))
+    acting=None
+    if screen or timeline.get("performance_required") or any(visual.find(plan,k).get("performance_note") for k in used):
+        insist({a["id"] for a in approval["shots"] if a["result"]=="reuse"} >= used,
+               "表演依据或选片有变，先复核原片")
+        acting=performance.confirm(root,screen,performance.edit_key(root,plan,v,rendered))
     dest=rev(root,"delivery",label)
     result=checkfilm(video,folder/"timeline.json",srt if srt.exists() else None,dest/"qa.json")
     insist(result=="pass","最终复核未通过")
@@ -197,6 +206,7 @@ def deliver(root,v,label,rendered,note,listened=None,look=None):
                "听审素材和交付内容不一致")
         save(dest/"listened.json",receipt)
     if visual_receipt:save(dest/"visual.json",visual_receipt)
+    if acting:save(dest/"performance.json",{k:acting[k] for k in ("version","sheet","verdict","observation")})
     save(dest/"review.txt",note+"\n")
     save(dest/"cost.json",{k:approval[k] for k in ("currency","settled_known","unsettled_or_unreported","freeze")})
     items=[Path(n) for n in ["timeline.json","motion/index.jsx","motion/package.json","motion/package-lock.json","motion/edit.json","motion/public/master.wav"]]

@@ -104,7 +104,7 @@ def audit(path, plan=None):
         key = safeid(record(item,"shot"))
         insist(ticket not in active,"本地回单编号重复，同一单据不能重复计费")
         status = record(item,"state")
-        insist(status in {"pending","unknown","retrieved","accepted","failed","rejected","unrelated"},
+        insist(status in {"pending","unknown","retrieved","shortlisted","accepted","failed","rejected","unrelated"},
                f"{ticket} 的状态未识别")
         if item.get("usd") is None:
             unknown.append(ticket)
@@ -149,10 +149,13 @@ def audit(path, plan=None):
                         hold.append("缺本次原声听审通过记录，恢复对应回单")
             try:
                 row["take_sha256"]=inspect_take(root,source)
+                if source.get("performance") or source.get("screening") or (accepted and s.get("performance_note")):
+                    import performance
+                    performance.accepted(root,plan,source)
                 if source.get("visual_input") or source.get("visual_review"):
                     visual.valid_take(root,plan,source)
                     row["usable_frames"]=source["visual_review"].get("use")
-            except (OSError,ValueError) as err:
+            except (OSError,ValueError,KeyError) as err:
                 hold.append(str(err))
             row["result"]="resolve" if hold else "reuse"
         else:
@@ -218,7 +221,8 @@ def audit(path, plan=None):
             if related:
                 hold.append("相同指纹已有订单，复核原单，避免重复发送")
             if history and not (isinstance(s.get("change"),str) and s["change"].strip()):
-                hold.append("有失败或淘汰记录，先查原因并记录实质变化")
+                hold.append("已有候选，先核对并记录实质变化" if any(v["state"]=="shortlisted" for v in history)
+                            else "有失败或淘汰记录，先查原因并记录实质变化")
             if any(not v.get("fingerprint") for v in history):
                 hold.append("旧单缺指纹，先据原始参数恢复并核实，不得虚填")
             if price is not None:

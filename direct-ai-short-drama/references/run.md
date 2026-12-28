@@ -33,6 +33,8 @@ python -B $d $p reverse a02 "$p\analysis\a02\director.csv"
 
 ## 2　改编、定稿和板上编排
 
+以情绪为重的场次先按[排练与整场试映](acting.md)找出导致人物改变的细节。可先 `screen` 参考并记下所见，再用 `rehearse` 和 `use-play` 选本次表演提示，最后出分镜、核对 Studio 和实际送拍稿。
+
 无参考片跳过取材倒推，依据用户文字与角色资料写剧本。有对白先按 [对白导演与听审](dialogue.md) 使用 Studio 的剧本技能，保留原词、分段演法和试读窗口。关键台词见 [片段示例](dialogue-example.json)。
 
 以 [sample-plan.json](sample-plan.json) 为结构示例，改写项目的 `plan.json`。角色参考用 `references` 数组，每项有 `role` 与项目内的 `image` 相对路径，先看图后逐项说明。将原始角色、场景或产品参考留在这里，后续抽帧另存。可在片级或镜头级用一行 `visual_note` 说明本片视觉意图，镜头说明优先。详见[画面对照](visual.md)。记录 `analysis` 版本号和真实声音要求。检查镜头是有权使用的素材。样例不会自带授权、账户或预算。
@@ -69,6 +71,8 @@ python -B $d $p studio b01
 - `poll T01 --wait 180` 仅查询和取回，超时再用同一命令。unknown 用原幂等号找回。无法确认就保留原单并查服务记录。明确余额不足立刻报用户，停新增消费，先收回已受理素材。未核清时避免删锁、清账或修改编号绕过检查。
 - 对白镜先 `audition T01 listen01`，实际听看填写听审单，再 `check-voice T01 听审单路径`，另按[画面对照](visual.md)看回片，执行 `review T01 accepted 实际摘要 验收理由 --listening 听审单路径 --visual take01`。详见 [听审办法](dialogue.md)。无台词镜按原流程省略 --listening，仍查画面、动作、环境声、字幕和尾帧。淘汰写 rejected，无关回片写 unrelated。实扣缺失以真实记录用 `settle T01 金额 依据` 补齐。错片核清且有证据才加 `--cleared`。
 - 拒片先找最早失败环节，用 `change` 记录修改原因，改实际内容，再做首帧检查、编译和报价。先验后续拍。收齐后运行 `status`，转 [剪辑、调音与交付](finish.md)。
+
+带 `performance_note` 的直连镜头正式选用时，在上述 `review` 命令加回片试映的 `--screen`。尚未决定时，可将 `accepted` 换成 `shortlisted`，照常验画听审，暂不传 `--screen`。候选保留原单费用，不能直接入剪。详见[选用与复看](acting.md)。
 
 ## 恢复与环境
 

@@ -916,3 +916,34 @@ def test_local_sample_is_never_a_spoken_direction():
             assert "voice_note" in str(exc)
         else:
             raise AssertionError("unexpected input accepted")
+
+
+def test_direction_accompanies_the_actual_words_once() -> None:
+    spec,beat = _speech_spec()
+    suggestion = "她看对方把手放下，才把后半句说出口。"
+    spec["performance"]["direction"] = suggestion
+    result = compile_scene(spec)
+    assert result["performance_plan"]["direction"] == suggestion
+    assert result["prompt_for_mcp"].count(suggestion) == 1
+    assert result["prompt_for_mcp"].count(beat["line"]) == 1
+    assert any(suggestion in line for line in result["qa_checklist"])
+
+
+def test_direction_without_dialogue_or_a_fixed_arc() -> None:
+    spec = example_spec("complex-outfit")
+    spec["performance"] = {"direction":"Hold the glance until she turns away."}
+    result = compile_scene(spec)
+    assert "Hold the glance" in result["prompt_for_mcp"]
+    assert not result["performance_plan"].get("dialogue_beats")
+
+
+def test_performance_note_excludes_private_files() -> None:
+    for bad in ["", 1, "https://example.org", "{{dialogue}}", "first\nsecond", "C:\\tmp\\private.wav"]:
+        spec = example_spec("complex-outfit")
+        spec["performance"] = {"direction":bad}
+        try:
+            compile_scene(spec)
+        except SpecError as exc:
+            assert "direction" in str(exc)
+        else:
+            raise AssertionError("invalid direction")

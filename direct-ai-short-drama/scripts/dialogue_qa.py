@@ -35,6 +35,8 @@ def template(plan,digest,attempt):
                             avoid=b["avoid"],stress=b["stress"],start=None,end=None,
                             heard="",acting="",sync="",audio_ok=None,av_ok=None,explain="")
                        for b in plan["beats"]])
+    if plan.get("performance_note"):
+        sheet["performance_note"]=plan["performance_note"]
     notes=actor_notes(plan)
     for b,row in zip(plan["beats"],sheet["beats"]):
         if b.get("subtext"):
@@ -56,7 +58,7 @@ def audio_args(path):
 def audition(root,attempt,version):
     from takes import paths
     job=load(paths(root,attempt)[0])
-    insist(job["state"] in ("retrieved","accepted","rejected"),"先取回实片")
+    insist(job["state"] in ("retrieved","shortlisted","accepted","rejected"),"先取回实片")
     plan=contract(root,job)
     insist(plan,"本镜无计划对白")
     path=media(root,job["file"])
@@ -123,7 +125,6 @@ def evidence(path,plan,sheet,attempt):
     insist([x["id"] for x in beats]==[x["id"] for x in plan["beats"]],"听审缺段、重复或顺序改变")
     a,pitch=samples(path)
     notes=actor_notes(plan)
-    history={}
     last=0
     details=[]
     holds=[]
@@ -134,7 +135,14 @@ def evidence(path,plan,sheet,attempt):
         insist(obs.get("target")==b["line"] and obs.get("speaker")==b["speaker"],k+" 听审单改了原词或说话人")
         start=number(obs["start"],k+" 实听起点")
         end=number(obs["end"],k+" 实听终点",True)
-        insist(last<=start<end and round(end*48000)<=len(a),k+" 实听区间越界或重叠")
+        insist((not details or start>=details[-1]["start"]) and start<end
+               and round(end*48000)<=len(a),k+" 实听区间越界或重叠")
+        active=[old for old in details if old["end"]>start]
+        if active:
+            insight=obs.get("overlap")
+            insist(isinstance(insight,str) and insight.strip() and
+                   all(old["speaker"]!=b["speaker"] for old in active),
+                   k+" 实听区间重叠。确有不同角色抢话时在后句 overlap 说明听见的交叠")
         gap=round(start-last,4)
         report=acoustic(a,pitch,start,end)
         report.update(id=k,speaker=b["speaker"],start=start,end=end,gap_s=gap,flags=[],
@@ -165,18 +173,28 @@ def evidence(path,plan,sheet,attempt):
             if not isinstance(val,str) or not val.strip() or val.strip().lower() in ("通过","ok","良好","可用","正常","同上","是","无"):
                 holds.append(k+" 缺具体证据 "+field)
             else:report[field]=text1(val)
-        prev=history.get(b["speaker"])
+        if active:
+            report["overlap"]=text1(insight)
+            for item in [*active,report]:
+                item["mixed_voices"]=True
+                item["median_hz"]=None
         report["spoken_s"]=round(end-start,4)
         if "start" in b and "end" in b:
             report["planned_s"]=round(b["end"]-b["start"],4)
-        if prev:
-            relative(report,prev)
         if obs.get("explain"):
             report["explain"]=text1(obs["explain"])
         report["heard"]=heard
-        history[b["speaker"]]=report
-        last=end
+        last=max(last,end)
         details.append(report)
+    # Complete intervals first. A later interruption also contaminates the earlier line.
+    history={}
+    for item in details:
+        if item.get("mixed_voices"):
+            continue
+        previous=history.get(item["speaker"])
+        if previous:
+            relative(item,previous)
+        history[item["speaker"]]=item
     insist(sha(path)==digest,"核验过程中回片改变")
     return dict(attempt=attempt,take_sha256=digest,plan_sha256=fingerprint(plan),sheet_sha256=fingerprint(sheet),
                 beats=details,holds=holds,ready_for_review=not holds,

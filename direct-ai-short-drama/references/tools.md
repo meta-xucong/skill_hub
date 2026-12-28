@@ -12,6 +12,10 @@ python -B "$skill\scripts\filmcheck.py" .\film.mp4 --srt .\film.srt --timeline .
 
 命令相互独立，按实际文件、时间窗、帧数与交付规格改写。输出必须用新文件或新目录。退出码 `0` 表示本次检查项通过，`1` 表示有待审事项，`2` 表示输入或执行失败。脚本不判断真实授权、表演和素材权利。按 UTF-8 读取输出。示例故意留空实际服务和首帧，首次运行应出现 `resolve`。
 
+## 表演与试映
+
+[表演实操](acting.md)说明如何用 `screen` 和 `screen-mark` 复盘原片、对照候选、复看交付，用 `rehearse` 和 `use-play` 选择单镜表演提示，以及如何保留候选。只有单独的下单操作会发送生成请求。
+
 ## slate.py　拍前、续拍和对账
 
 预排和表演字段见 [对白导演](dialogue.md)。`review.json` 保留草稿 draft 和实际正文 send_prompt。编号 txt 对应实际正文，按 UTF-8 精确写入，不额外添加换行。核对 prompt_sha256。对白未解决项进 hold，预估依据和参考提示见 dialogue.timing.alerts。

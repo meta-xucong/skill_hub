@@ -17,8 +17,13 @@ def tracks(root, name):
     return src, audio, video, offset, data["format"]
 
 
-def describe(root, args):
+def describe(root, args, *, whole=False):
     name, *marks = args
+    if whole:
+        src,audio,video,offset,fmt=tracks(root,name)
+        duration=number(fmt.get("duration") or (audio or video).get("duration"),"原件时长",True)
+        # No seek and no cut: the primary tracks may start or finish at different times.
+        return src,audio,video,0,duration,None,[(0,duration)]
     insist(marks and len(marks) % 2 == 0, "每段提供成对的起止秒数")
     src, audio, video, offset, fmt = tracks(root, name)
     times = [number(t, "选段时间") for t in marks]
@@ -36,9 +41,10 @@ def describe(root, args):
 
 def preview(path, target, a, v, start, end, offset):
     # Preserve VFR presentation times. Never time-stretch, freeze or pad.
-    cmd = ["-nostdin","-v","error","-xerror","-protocol_whitelist","file,pipe","-i",path,
-           "-ss",format(start+offset,".9f"),"-t",format(end-start,".9f"),"-map_metadata","-1",
-           "-map_chapters","-1","-sn","-dn"]
+    cmd = ["-nostdin","-v","error","-xerror","-protocol_whitelist","file,pipe","-i",path]
+    if offset is not None:
+        cmd += ["-ss",format(start+offset,".9f"),"-t",format(end-start,".9f")]
+    cmd += ["-map_metadata","-1","-map_chapters","-1","-sn","-dn"]
     if v:
         cmd += ["-map",f"0:{v['index']}","-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2",
                 "-c:v","libx264","-crf","16","-preset","veryfast","-pix_fmt","yuv420p",
@@ -76,8 +82,8 @@ def contour(pitch,start,end):
     return result
 
 
-def make(root, version, parts):
-    sources = [describe(root, part) for part in parts]
+def make(root, version, parts, *, labels=None, screening=False):
+    sources = [describe(root, part,whole=screening and len(part)==1) for part in parts]
     folder = rev(root,"reviews",version)
     clips = []
     for index,(src,a,v,start,end,offset,windows) in enumerate(sources,1):
@@ -86,17 +92,25 @@ def make(root, version, parts):
         pts = preview(src,dest,a,v,start,end,offset)
         clip = dict(name=src.name,source_sha256=digest,preview=dest.name,video=bool(v),audio=bool(a),
                     start=start,end=end,frames=pts,spans=[],level=None)
+        if labels:
+            clip.update(labels[index-1])
         if a:
-            raw,pitch = samples(src, (start,end))
-            insist(len(raw) >= round(end*48000)-round(start*48000), "音轨短于选段")
-            clip["level"] = acoustic(raw,None,0,end-start)["rms_dbfs"]
+            if offset is None:
+                # AAC container durations can round past the last decoded sample.
+                raw,pitch = samples(src,analyze=False)
+                insist(len(raw)>0,"原件音轨解码为空")
+                clip["decoded_audio_s"]=len(raw)/48000
+            else:
+                raw,pitch = samples(src,(start,end),analyze=not screening)
+                insist(len(raw) >= round(end*48000)-round(start*48000), "音轨短于选段")
+            clip["level"] = acoustic(raw,None,0,len(raw)/48000)["rms_dbfs"]
         prev = None
         for s,e in windows:
             item = dict(start=s,end=e,duration=round(e-s,4),gap_s=None if not prev else round(s-prev["end"],4))
             if a:
                 item.update(acoustic(raw,pitch,s-start,e-start))
                 item["pitch_trace_hz"] = contour(pitch,s-start,e-start)
-                if prev:
+                if prev and not screening:
                     relative(item,prev)
             clip["spans"].append(item)
             prev = item
@@ -107,7 +121,8 @@ def make(root, version, parts):
         # One gain per excerpt incl. intervening pauses. Never pump individual phrases.
         c["gain"] = (10 ** ((min(levels)-c["level"])/20)) if c["level"] is not None else 1
     payload = json.dumps(clips,ensure_ascii=False,allow_nan=False,separators=(",",":")).replace("<",r"\u003c")
-    page = read(HOME/"assets/dailies.html").replace("/*DATA*/",payload)
+    page = read(HOME/"assets/dailies.html").replace("/*SCREEN*/false","true" if screening else "false")
+    page = page.replace("/*DATA*/",payload)
     save(folder/"measurements.json",clips)
     view=save(folder/"index.html",page)
     return dict(review_only=True,view=str(view),measurements=str(folder/"measurements.json"),

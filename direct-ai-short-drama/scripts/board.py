@@ -97,9 +97,10 @@ def build(root,version):
             script.extend([f"### B{len(cards)+1} — {text1(sub['label'])} — {fmt(cursor)}–{fmt(cursor+secs)}",
                            "Purpose: "+intent])
             sound=text1(s.get("sound") or p.get("sound") or "同期环境声")
+            acting=dialogue.acting(s)
             if indexes:
                 script.append("Dialogue: "+" ".join(lines[i] for i in indexes))
-                cues=[]
+                cues=[acting] if acting else []
                 for b in voice["beats"]:
                     if b["line_index"] in indexes:
                         when=(f"{float(begin)+b['start']:.2f}–{float(begin)+b['end']:.2f} 秒 "
@@ -108,7 +109,11 @@ def build(root,version):
                         if cue:cues.append(when+b["speaker"]+" "+text1(cue))
                 if cues:
                     script.append("Delivery: "+"。".join(cues)+"。")
+            if acting:
+                picture+=" · "+acting
             intent=text1(sub.get("screen_intent") or s.get("screen_intent") or s["action"])
+            if acting and not indexes:
+                intent+=" · "+acting
             script.extend(["Screen intent: "+intent+(" · "+look if look else ""),""])
             cards.append(dict(scene=scene,id=sid,k=k,label=text1(sub["label"]),start=fmt(cursor),end=fmt(cursor+secs),
                 line=" ".join(lines[i] for i in indexes),picture=picture,source=method,
@@ -225,6 +230,8 @@ def compiler(root,k,out,plugin):
         hard_constraints=[guard,s.get("sound",p.get("sound","同期原声"))],
         negative_constraints=s.get("negative_constraints",[]),post_note=s.get("post",""),planned_first_frame=s["image"],
         handoff_requirement=s["end"],target_provider="Grok video",dependency=s.get("after"))
+    if dialogue.acting(s):
+        spec["performance"]["direction"]=dialogue.acting(s)
     if p.get("provider"):spec["provider"]=p["provider"]
     inp=save(out/(k+".spec.json"),spec)
     dst=out/(k+".audit.json")
@@ -232,6 +239,10 @@ def compiler(root,k,out,plugin):
     proc=subprocess.run([sys.executable,"-B",str(tool),"--input",str(inp),"--output",str(dst)],capture_output=True)
     insist(proc.returncode==0,"单镜编译器未通过，查看 spec 和编译器输出。"+proc.stderr.decode("utf8","replace")[-400:])
     result=load(dst)
+    if dialogue.acting(s):
+        insist(result.get("performance_plan",{}).get("direction")==dialogue.acting(s)
+               and dialogue.acting(s) in result["prompt_for_mcp"] and dialogue.acting(s) in row["send_prompt"],
+               "编译器或实际送拍稿未保留表演提示，先核对编译器版本和正文")
     sent=save(out/(k+".txt"),row["send_prompt"])
     insist(sha(sent)==row["prompt_sha256"],"送审正文不一致")
     result["actual_prompt"]=dict(text=row["send_prompt"],sha256=sha(sent),bytes=sent.stat().st_size,

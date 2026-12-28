@@ -12,11 +12,15 @@
 
 > 请从 https://github.com/meta-xucong/skill_hub 获取 direct-ai-short-drama，先读它的 references/install.md。替我检查并装好全部前置程序、Remotion 技能与渲染环境、OpenMontage Studio 和 MCP、Grok 编译器、听写和生成入口。实际试渲中文声画，重开会话复查连接，按项报告通过和缺失。只在需要我登录、授权或安全填写凭据时找我。不要下单或上传素材。
 
-2.7.0 在仓库根目录提供下列安装入口。先按指南准备 Python 3.10+、pip、Node.js、npm、FFmpeg、ffprobe 和中文字体。命令安装短剧技能、配套编译器和本地依赖，准备浏览器并实测渲染。宿主技能、Studio 登录及 MCP 和生成入口由接手的 AI 继续配置验收。
+2.8.0 在仓库根目录提供下列安装入口。先按指南准备 Python 3.10+、pip、Node.js、npm、FFmpeg、ffprobe 和中文字体。命令安装短剧技能、配套编译器和本地依赖，准备浏览器并实测渲染。宿主技能、Studio 登录及 MCP 和生成入口由接手的 AI 继续配置验收。
 
 ```shell
 python -B direct-ai-short-drama/scripts/install_codex.py --full --asr
 ```
+
+## 排练与对手戏
+
+2.8.0 配合 Grok 编译器 2.5.0 使用。可在离线环境对照参考片、预排不同读法，或匿名听看实片。直连拍摄可以先保留已经过听审与画面核对的候选，再从同镜回片里选用。交片时核对实际导出的整段表演。见[排练与整场试映](references/acting.md)。判断留给实际看听的人或具备相应能力的助手，排练命令不发起生成。
 
 ## 对白与审片
 

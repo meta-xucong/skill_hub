@@ -274,7 +274,7 @@ def make(root, args):
         insist(not args.image and not args.join and args.frame is None,"当前对象无需首帧参数")
         if args.take:
             order = next((o for o in plan["orders"] if o["attempt"] == args.take),None)
-            insist(order and order["state"] in ("retrieved","accepted","rejected") and not args.video,
+            insist(order and order["state"] in ("retrieved","shortlisted","accepted","rejected") and not args.video,
                    "先取回对应订单，或核对回片编号")
             data = take_data(root,plan,order)
         else:
@@ -398,7 +398,7 @@ def rebuild(root, version, output):
                 verify=dict(shot=shot["id"],image=dst.relative_to(root.resolve()).as_posix(),
                             frame=data.get("frame"),join=origin and origin["file"]),
                 pending_or_kept=any(o["shot"]==shot["id"] and o["state"] in
-                     ("accepted","retrieved","pending","unknown") for o in plan.get("orders",[])),
+                     ("accepted","retrieved","shortlisted","pending","unknown") for o in plan.get("orders",[])),
                 next="只整理了本机重建草稿。核对原单、参考图权限和实际要求，生成后另做画面对照。")
 
 

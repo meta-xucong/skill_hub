@@ -25,6 +25,20 @@ def stage_note(value, name):
     return value.strip()
 
 
+def acting(shot):
+    """A short, playable scene direction. No prescribed emotion or time curve."""
+    value = shot.get("performance_note")
+    if value is None:
+        return ""
+    try:
+        text = stage_note(value,"performance_note")
+    except ValueError:
+        raise ValueError("performance_note 只写一行表演提示，不带路径、链接或凭据") from None
+    if any(len(l["say"]) >= 4 and l["say"] in text for l in shot.get("lines", [])):
+        raise ValueError("表演提示不重复整句台词，原词留给说话者")
+    return text
+
+
 def delivery(beat):
     extra=[]
     if beat.get("voice_note"):
@@ -140,7 +154,10 @@ def plan(shot, voices=None):
         timing["required_s"] = max(timing["required_s"],round(offsets[-1]["end"]+timing["tail_s"],4))
     timing["items"] = offsets
     timing["holds"] = list(dict.fromkeys(holds))
-    return dict(beats=beats,timing=timing)
+    result = dict(beats=beats,timing=timing)
+    if acting(shot):
+        result["performance_note"] = acting(shot)
+    return result
 
 
 def directions(info, index):
@@ -168,6 +185,11 @@ def final_text(shot, draft, dialogue_block, info):
         raise ValueError("{{dialogue}} 只能在有对白的镜头使用一次")
     prompt = raw.replace("{{dialogue}}",dialogue_block).strip()
     errors = []
+    note = acting(shot)
+    if note and note not in prompt:
+        prompt = "表演提示，不念出。"+note+"\n"+prompt
+    if note and prompt.count(note) != 1:
+        errors.append("表演提示重复或缺失，核对实际正文")
     if info:
         # Compare the sent words, without trying to infer emotion from keywords.
         rest = prompt.replace(dialogue_block,"",1) if dialogue_block else prompt

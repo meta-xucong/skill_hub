@@ -301,6 +301,11 @@ def validate_spec(spec: dict[str, Any]) -> None:
             raise SpecError(f"narrative.required_events[{index}] must be non-empty text")
 
     performance = spec.get("performance", {}) or {}
+    if "direction" in performance:
+        val = performance["direction"]
+        if (not isinstance(val, str) or not val.strip() or "\n" in val or "\r" in val
+                or re.search(r"(?i)(?:[\x00-\x1f]|\{\{dialogue\}\}|https?://|\bfile:|[a-z]:[\\/]|(?:^|\s)(?:/|\.\.?[\\/]|\\\\)|\.(?:wav|mp3|m4a|mp4|flac|aac|ogg|opus|wma|aiff|mkv|mov|webm)\b|\bBearer\s+\S+|\bsk-[\w-]{16,})",val)):
+            raise SpecError("performance.direction expects a single line of acting direction")
     arcs = _performance_arcs(performance)
     dialogue_beats = _dialogue_beats(performance)
     for field in ("arcs", "dialogue_beats"):
@@ -650,7 +655,7 @@ def audit_and_downgrade(spec: dict[str, Any]) -> dict[str, Any]:
         beat for beat in dialogue_beats
         if _text(beat.get("priority"), "important").lower() in {"critical", "important"}
     ]
-    if active_arcs or active_dialogue_beats:
+    if active_arcs or active_dialogue_beats or performance.get("direction"):
         recommendations.append("按表演弧和对白节拍验收可见表情、声线和对方反应；不要只因台词字面正确就判定情绪交付成功。")
     timing = None
     if active_dialogue_beats:
@@ -889,6 +894,8 @@ def _continuity_clauses(continuity: dict[str, Any] | None) -> list[str]:
 def _performance_clauses(performance: dict[str, Any] | None) -> list[str]:
     """Compile source-grounded performance choices, not generic emotion labels."""
     clauses: list[str] = []
+    if performance and performance.get("direction"):
+        clauses.append("Acting direction, never spoken. " + performance["direction"].strip())
     for arc in _performance_arcs(performance):
         priority = _text(arc.get("priority"), "important").lower()
         if priority not in {"critical", "important"}:
@@ -1211,6 +1218,8 @@ def compile_scene(spec: dict[str, Any]) -> dict[str, Any]:
     for event in narrative.get("required_events", []) or []:
         if _text(event):
             qa.append(f"Check required plot event: {_text(event)}.")
+    if performance.get("direction"):
+        qa.append("Watch the exchange in context, including silent responses. " + performance["direction"].strip())
     for arc in _performance_arcs(performance):
         priority = _text(arc.get("priority"), "important").lower()
         if priority not in {"critical", "important"}:
@@ -1273,6 +1282,7 @@ def compile_scene(spec: dict[str, Any]) -> dict[str, Any]:
             "scene": audit["effective_spec"]["scene_strategy"],
         },
         "performance_plan": {
+            **({"direction": performance["direction"].strip()} if performance.get("direction") else {}),
             "arcs": _performance_arcs(performance),
             "dialogue_beats": _dialogue_beats(performance),
         },

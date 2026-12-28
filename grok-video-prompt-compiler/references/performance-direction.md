@@ -10,6 +10,8 @@
 
 ## 需要编译时
 
+上游有一句能直接交给演员的指示时，用 `performance.direction` 原样带过去。无对白时也适用。把文件名、复盘笔记和被淘汰的演法留在本地。核对编译出的 `performance_plan.direction`、`prompt_for_mcp` 和实际发给模型的稿件。不同演法各自生成独立文稿，选定一种再送拍。
+
 在 performance.dialogue_beats 中可用 voice_note 描述某位说话人的稳定听感，通常在该镜第一次开口时交代。用 reading 描述当前语义下需核对的读音。这两项都只用于表演指导和听审。它们不计入 line，也不代替重要台词的 vocal_delivery。需要保留这些提示的对白不要标 ambient。
 
 按 [SceneSpec](scenespec.md) 传入对白。一个自然语言 `vocal_delivery` 足以表达复杂的读法。用得上才加潜台词、表情、听者回应或表演弧。避免把被否定的错误演法反复塞给模型。同一说话人读一整句时，不必为了算时而把台词拆成多次开口。

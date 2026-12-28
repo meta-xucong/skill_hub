@@ -3,7 +3,7 @@ import http.client, os, json, uuid, re, time, shutil, hashlib
 from decimal import Decimal
 from project import safeid, now, sha, load, save, insist, state, media, file, text1, fingerprint, lock, local
 from slate import audit, money
-import visual
+import visual, performance
 from local_media import streams, main_stream
 from pathlib import Path
 HOST="api.wokey.ai"
@@ -111,7 +111,7 @@ def paths(root,attempt):
 def receipts(root):
     return [load(f) for f in sorted((root/"private").glob("*.job.json"))]
 
-def sync(root,j):
+def sync(root,j,select=False):
     private,receipt,_=paths(root,j["attempt"])
     j["updated"]=now()
     save(private,j,replace=True)
@@ -125,6 +125,14 @@ def sync(root,j):
         insist(len(matches)==1 and orders[matches[0]].get("request")==j["request"],"原单冲突")
         orders[matches[0]]=pub
     else: orders.append(pub)
+    if j["state"]=="shortlisted" and j.get("previous_screening"):
+        shot=visual.find(p,j["shot"])
+        if shot.get("use_attempt")==j["attempt"]:
+            shot.pop("use_attempt")
+    if select and j.get("performance"):
+        performance_shot=visual.find(p,j["shot"])
+        direction=j["performance"]["direction"]
+        performance_shot.update(performance_note=direction,change=direction,use_attempt=j["attempt"])
     save(root/"plan.json",p,replace=True)
     return pub
 
@@ -172,6 +180,8 @@ def submit(root,k,attempt,ack,budget):
                started=now(),image_sha256=r["image_sha256"],prompt_sha256=r["prompt_sha256"],
                voice_plan=r.get("dialogue"))
         if r.get("visual_input"):j["visual_input"]=r["visual_input"]
+        intent=performance.contract(root,p,visual.find(p,k))
+        if intent:j["performance"]=intent
         save(private,j)
         sync(root,j)
         try:
@@ -221,24 +231,62 @@ def poll(root,attempt):
                  duplicate_of=[z["attempt"] for z in receipts(root) if z.get("sha256")==h and z["attempt"]!=attempt])
         return sync(root,j)
 
-def review(root,attempt,verdict,reason,expected,listening=None,look=None):
+def review(root,attempt,verdict,reason,expected,listening=None,look=None,screen=None):
     with lock(root):
         private,_,out=paths(root,attempt)
         j=load(private)
-        insist(j["state"]=="retrieved" and verdict in ("accepted","rejected","unrelated"),"先取回且仅验一次")
+        if j["state"]=="accepted" and verdict=="shortlisted" and j.get("performance"):
+            p=load(root/"plan.json")
+            insist(j["sha256"]==expected==sha(out),"请对照实际验收文件")
+            key=performance.take_key(root,p,j)
+            _,recheck=performance.read_decision(root,screen)
+            marker=load(local(root,"reviews/.acting/"+fingerprint(key)+".json"))
+            insist(recheck["target"]==key and recheck["verdict"]=="revise" and
+                   marker==dict(version=screen,verdict="revise"),"请核对要求改演的本次试映")
+            insist(not any(s.get("after")==j["shot"] and any(o["shot"]==s["id"] and
+                       o["state"] in ("pending","unknown","retrieved","accepted","shortlisted")
+                       for o in p["orders"]) for s in p["shots"]),"已有后续接戏，另建版本保留旧链路")
+            j.update(state=verdict,candidate_note=text1(reason),previous_screening=j.pop("screening"),
+                     recheck=screen)
+            return sync(root,j)
+        reserved=j["state"]=="shortlisted"
+        insist((reserved or j["state"]=="retrieved") and
+               (verdict in ("accepted","rejected","unrelated") or
+                (verdict=="shortlisted" and not reserved and j.get("performance"))),
+               "先取回且仅验一次。带表演提示的回片可先保留候选，再决定取舍")
+        insist(not screen or verdict=="accepted","仅在正式选用时传 --screen")
         insist(j["sha256"]==expected==sha(out),"请对照实际验收文件")
-        if verdict=="accepted":
+        if verdict in ("accepted","shortlisted"):
+            p=load(root/"plan.json")
+            shot=visual.find(p,j["shot"])
+            if j.get("performance") or screen or shot.get("performance_note"):
+                insist(j.get("performance") or not shot.get("performance_note"),"不能把事后补写的演法当作送拍记录")
+                key=performance.take_key(root,p,j)
+                if verdict=="accepted":
+                    insist(not any(o["shot"]==j["shot"] and o["attempt"]!=attempt and
+                                   o["state"] in ("accepted","pending","unknown","retrieved")
+                                   for o in p["orders"]),"本镜已选用或还有待处理回片")
+                    j["screening"]=performance.confirm(root,screen,key)
             insist(j.get("has_audio") and not j.get("duplicate_of"),"无声或重复回片，不能当新原声素材")
             import dialogue_qa
-            if dialogue_qa.contract(root,j):
-                qa=dialogue_qa.check(root,j,listening)
+            voice=dialogue_qa.contract(root,j)
+            if voice:
+                if reserved and not listening:
+                    qa=j.get("listening") or {}
+                    insist(qa.get("attempt")==attempt and qa.get("ready_for_review") is True
+                           and qa.get("plan_sha256")==fingerprint(voice) and qa.get("beats"),
+                           "候选的听审依据已变，重新听审")
+                else:
+                    qa=dialogue_qa.check(root,j,listening)
                 insist(qa["take_sha256"]==expected and not qa["holds"],"听审未通过。"+"，".join(qa["holds"]))
                 j["listening"]=qa
-            p=load(root/"plan.json")
-            if look or j.get("visual_input") or visual.needed(p,visual.find(p,j["shot"])):
+            if reserved and not look and j.get("visual_review"):
+                visual.valid_take(root,p,j)
+            elif look or j.get("visual_input") or visual.needed(p,shot):
                 j["visual_review"]=visual.confirm(root,look,visual.take_data(root,p,j))
         j.update(state=verdict,review=text1(reason))
-        return sync(root,j)
+        if verdict=="shortlisted":j["candidate_note"]=j["review"]
+        return sync(root,j,select=verdict=="accepted")
 
 def settle(root,attempt,amount,reason,cleared=False):
     with lock(root):

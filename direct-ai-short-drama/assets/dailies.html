@@ -27,6 +27,9 @@ audio{width:100%;display:block}
 section{padding:12px 0 0}
 div.info{font-size:13px;color:#b1bdaf;margin-top:8px}
 .range{width:100%;margin:10px 0}
+.cue{display:block;width:100%;margin-top:6px;text-align:left;font-size:13px;overflow-wrap:anywhere}
+.context{font-size:14px;color:#e5f7b3;overflow-wrap:anywhere}
+.anonymous .name,.anonymous .info,.anonymous .timing,.anonymous time{display:none}
 .blind video{visibility:hidden}.blind .stage:after{content:"只听原声";position:absolute;inset:0;display:grid;place-items:center;color:#99ad99;pointer-events:none}
 .blind .info,.blind .name,.blind .timing,.blind .step,.blind time{display:none}
 .blind .stage:has(audio):after{display:none}.blind .stage:has(video){height:78px}
@@ -36,10 +39,12 @@ div.info{font-size:13px;color:#b1bdaf;margin-top:8px}
 <main>
 <header><div><small>本地审片　/　原速回放</small><h1>声画对照</h1><p>整段保留停顿。点击画面放大细节，再点还原。</p></div>
 <div class="row"><label id="blindOpt"><input type="checkbox" id="blind">盲听</label>
+<label id="muteOpt"><input type="checkbox" id="mute">静音看动作</label>
+<label id="revealOpt"><input type="checkbox" id="reveal">揭晓来源</label>
 <label id="matchOpt"><input type="checkbox" id="match" checked>整段电平匹配</label>
 <button id="sequence" class="active">依次播放</button></div></header>
 <div id="grid"></div>
-<p>时间以源素材主音轨起点为零，无声片以主画面起点为零。对照副本按原速播放，逐帧按钮依据副本帧时刻。</p>
+<p>整片按播放时间定位。选段以源素材主音轨起点为零，无声片以主画面起点为零。对照副本按原速播放，逐帧按钮依据副本帧时刻。</p>
 <p>电平匹配按整段平均能量衰减，不改变句内起伏。相邻选段的音高和电平变化只适合同一说话者、相近录音条件。音乐、多人或遮挡会影响判断。请回原件确认。</p>
 </main>
 <template id="card">
@@ -51,8 +56,10 @@ div.info{font-size:13px;color:#b1bdaf;margin-top:8px}
 </article>
 </template>
 <script>
+const screening=/*SCREEN*/false;
 const clips=/*DATA*/;
 const by=id=>document.getElementById(id), players=[], blind=by('blind'), match=by('match'), seq=by('sequence');
+const mute=by("mute"), reveal=by("reveal");
 let running=false;
 function stop(){running=false;seq.textContent="依次播放";players.forEach(p=>p.pause())}
 function play(i){let v=players[i];v.play().catch(e=>{if(e.name!=='AbortError'){stop();v.closest('article').querySelector('.err').hidden=false}})}
@@ -60,12 +67,14 @@ function begin(i,t=0,chain=false){stop();running=chain;if(chain)seq.textContent=
 function sign(n){return (n>0?'+':'')+n.toFixed(2)}
 function refresh(){
  document.body.classList.toggle("blind",blind.checked);
- players.forEach((v,i)=>v.volume=match.checked?clips[i].gain:1)
+ document.body.classList.toggle("anonymous",screening&&!reveal.checked);
+ match.disabled=mute.checked;
+ players.forEach((v,i)=>{v.muted=mute.checked;v.volume=match.checked?clips[i].gain:1})
 }
 clips.forEach((c,i)=>{
  const el=by('card').content.firstElementChild.cloneNode(true),find=s=>el.querySelector(s);
  by("grid").append(el);find("h2").textContent="片段 "+String(i+1).padStart(2,"0");
- const name=document.createElement("span");name.className="name";name.textContent="　"+c.name;find("h2").append(name);
+ const name=document.createElement("span");name.className="name";name.textContent="　"+[c.role,c.name].filter(Boolean).join(" · ");find("h2").append(name);
  const v=document.createElement(c.video?"video":"audio");players.push(v);find(".stage").append(v);
  if(c.video)v.poster=c.preview.replace(/\.mp4$/,".jpg");
  v.playsInline=true;v.preload="metadata";v.src=c.preview;
@@ -87,6 +96,14 @@ clips.forEach((c,i)=>{
      v.currentTime=c.frames[k]+.00001;show()};
    find(".prev").onclick=()=>step(-1);find(".next").onclick=()=>step(1)
  }else{find(".prev").hidden=find(".next").hidden=true}
+ if(c.direction){
+   const d=document.createElement("div");d.className="context";d.textContent=c.direction;find(".timing").append(d)
+ }
+ for(const cue of c.cues||[]){
+   const b=document.createElement("button");b.className="cue";
+   b.textContent="▶　"+cue.at.toFixed(2)+" s　"+cue.label;
+   b.onclick=()=>begin(i,Math.max(0,cue.at-c.start));find(".timing").append(b)
+ }
  for(const s of c.spans){
    const d=document.createElement('div');d.className="info";
    const words=[s.start.toFixed(3)+"–"+s.end.toFixed(3)+" s","时长 "+s.duration+" s"];
@@ -96,7 +113,16 @@ clips.forEach((c,i)=>{
    d.textContent=words.join("　");find(".timing").append(d)
  }
 });
-blind.onchange=match.onchange=refresh;
+blind.onchange=()=>{if(blind.checked)mute.checked=false;refresh()};
+mute.onchange=()=>{if(mute.checked)blind.checked=false;refresh()};
+match.onchange=reveal.onchange=refresh;
+by("revealOpt").hidden=!screening;
+if(screening){
+ document.querySelector("h1").textContent="整场试映";
+ document.querySelector("header p").textContent="先听语气，静音看反应，再合看，最后揭晓来源。保留原速和停顿。";
+ blind.checked=clips.every(c=>c.audio);
+}
+if(clips.some(c=>!c.video)||!clips.some(c=>c.audio))by("muteOpt").hidden=true;
 if(clips.some(c=>!c.audio)){by("blindOpt").hidden=true}
 if(!clips.some(c=>c.audio))by("matchOpt").hidden=true;
 seq.onclick=()=>running?stop():begin(0,0,true);refresh();

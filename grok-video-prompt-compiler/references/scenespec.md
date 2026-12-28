@@ -163,7 +163,7 @@
 
 ## 可选表演规划
 
-`performance` 只用于对白、表演或心理变化本身需要被验收的镜头。它不是情绪标签库：先由 LLM 根据原文或用户的剧情要求写出可见 `source_evidence`，再选择起点、转折、落点和可拍摄的表达方式。没有情绪交付目标时省略该字段。
+按需要使用 `performance`。若一句话已能说明本镜怎么演，可以只给 `performance.direction`。它接受一行给演员的指示，随实际提示和审片提醒传递，角色不念。文件路径、链接和参考材料留在本地。确有对白、分段意图或明确的弧线时，再带上适用的内容。
 
 - `performance.arcs[]`: 人物或关系的表演弧。每项必须有 `id`、`subject`、`source_evidence`、`start_state`、`end_state`，可有 `turning_point`、`priority` 与 `forbidden_readings[]`。
 - `performance.dialogue_beats[]` 传递 `id`、`speaker`、`line` 和 `source_evidence`。`critical` 另需 `vocal_delivery` 说明演员怎样说。`precondition`、`subtext`、`facial_cues`、`language`、`listener_response` 与 `forbidden_readings` 仅在有用时提供。见[表演指导](performance-direction.md)。

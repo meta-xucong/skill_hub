@@ -4,28 +4,30 @@ from pathlib import Path
 from project import compiler_dir
 from project import state, load, read, save, safeid, rev, text1, lock, local, media, sha, insist, file, HERE,HOME, fingerprint
 from local_media import report, cli, main_stream,streams,ratio
-import source,board,takes,cut,slate,still,preflight,dialogue_qa,voice_context,final_listen,visual
+import source,board,takes,cut,slate,still,preflight,dialogue_qa,voice_context,final_listen,visual,performance
 
 def summarize(root):
     meta=state(root)
     plan=load(root/"plan.json")
     result=slate.audit(root/"plan.json") if plan["shots"] else None
     facts={}
-    for gate,pattern in {"visual_reviews":"reviews/*/decision.json","final_listening":"reviews/*/mix.json","analysis":"*/evidence.json","boards":"*/tasks.json","reviews":"*/*.audit.json","edits":"*/technical.json","delivery":"*/sha256.json"}.items():
-        facts[gate]=[p.relative_to(root).as_posix() for p in sorted((root/gate).glob(pattern))]
+    for gate,pattern in {"rehearsals":"reviews/*/rehearsal.json","performances":"reviews/*/performance.json","visual_reviews":"reviews/*/decision.json","final_listening":"reviews/*/mix.json","analysis":"*/evidence.json","boards":"*/tasks.json","reviews":"*/*.audit.json","edits":"*/technical.json","delivery":"*/sha256.json"}.items():
+        facts[gate]=[p.relative_to(root).as_posix() for p in sorted((root if pattern.startswith("reviews/") else root/gate).glob(pattern))]
     openjobs={j["attempt"]:j["state"] for j in takes.receipts(root) if j["state"] in ("pending","unknown","retrieved")}
+    reserved={o["attempt"]:o["shot"] for o in plan.get("orders",[]) if o["state"]=="shortlisted"}
     current=[dict(id=s["id"],status=s["result"],hold=s["hold"]+s["warnings"]) for s in result["shots"]] if result else []
     freezes=result["freeze"] if result else []
     if (root/"private/project.lock").exists():nextstep="核对项目锁及原单，不重复启动"
     elif freezes:nextstep="先处理回单或余额问题"
     elif openjobs:nextstep="查取原单，按画面对照和实际听审验片"
+    elif any(c["id"] in reserved.values() and c["status"]!="reuse" for c in current):nextstep="有保留的候选。用 screen 对照并选用，或在预算内另试演法"
     elif not current:nextstep="复核参考并写 plan.json"
     elif not facts["boards"]:nextstep="编排分镜，核对 Studio 计划"
     elif any(not x["status"]=="reuse" for x in current):nextstep="核对首帧、试拍或采购记录"
     elif not facts["edits"]:nextstep="按原片入出点编写剪辑表"
     elif not facts["delivery"]:nextstep="核对当前剪辑、最终渲染、看听后打包"
     else:nextstep="已有交付，核对版本与用户最新要求"
-    return dict(title=meta["title"],voices=voice_context.summary(root,plan),preflight=preflight.summary(root),files=facts,shots=current,open_orders=openjobs,freeze=freezes,
+    return dict(title=meta["title"],voices=voice_context.summary(root,plan),preflight=preflight.summary(root),files=facts,shots=current,open_orders=openjobs,shortlisted=reserved,freeze=freezes,
                 reported_usd=result and result["settled_known"],unpriced=result and result["unsettled_or_unreported"],local_hint=nextstep)
 
 def reverse(root,version,src):
@@ -115,6 +117,7 @@ def main():
     action("compare","snapshot").add_argument("--plan",type=Path)
     action("frame","video index dest").add_argument("--fit",help="例如 720x1280。等比放大或缩小后居中裁切到项目画幅")
     visual.options(action)
+    performance.options(action)
     q=action("approve","shot image sha note provider")
     q.add_argument("--frame",type=int)
     q.add_argument("--visual")
@@ -132,6 +135,7 @@ def main():
     q=action("review","attempt verdict sha note")
     q.add_argument("--listening",type=Path)
     q.add_argument("--visual")
+    q.add_argument("--screen")
     action("settle","attempt amount note").add_argument("--cleared",action="store_true")
     action("edit","version edl")
     q=action("verify","version video")
@@ -139,6 +143,7 @@ def main():
     q.add_argument("--listen",help="在技术检查通过后从实际成片提取本地终混听审版")
     action("listen-final","version video review")
     q=action("deliver","version label video note")
+    q.add_argument("--screen")
     q.add_argument("--visual")
     q.add_argument("--listened",help="指定实际听过的终混版本，在说明中写听审结论")
     args=par.parse_args()
@@ -182,6 +187,10 @@ def main():
         elif cmd=="studio":r=studio(root,args.version,args.old_sha,args.script)
         elif cmd=="frame":r=source.take_frame(media(root,args.video),int(args.index),local(root,args.dest),
                                                 args.fit,load(root/"plan.json")["ratio"] if args.fit else None)
+        elif cmd=="rehearse":r=performance.rehearse(root,args.version,safeid(args.shot),args.play,args.from_screen)
+        elif cmd=="use-play":r=performance.use_play(root,args.version,int(args.index))
+        elif cmd=="screen":r=performance.screen(root,args.version,args.part,args.take,args.edit,args.video)
+        elif cmd=="screen-mark":r=performance.mark(root,args.version,args.verdict,args.note,args.take)
         elif cmd=="visual":r=visual.make(root,args)
         elif cmd=="visual-rebuild":r=visual.rebuild(root,args.version,args.output)
         elif cmd=="visual-mark":r=visual.mark(root,args.version,args.verdict,args.note,args.use)
@@ -205,7 +214,7 @@ def main():
             r=dialogue_qa.check(root,j,file(args.sheet))
             report(r)
             return 0 if r["ready_for_review"] else 1
-        elif cmd=="review":r=takes.review(root,args.attempt,args.verdict,args.note,args.sha,args.listening,args.visual)
+        elif cmd=="review":r=takes.review(root,args.attempt,args.verdict,args.note,args.sha,args.listening,args.visual,args.screen)
         elif cmd=="settle":r=takes.settle(root,args.attempt,args.amount,args.note,args.cleared)
         elif cmd=="edit":r=cut.build(root,args.version,file(args.edl))
         elif cmd=="verify":
@@ -214,6 +223,6 @@ def main():
                 report(r)
                 return 1
         elif cmd=="listen-final":r=final_listen.make(root,args.version,args.video,args.review)
-        elif cmd=="deliver":r=cut.deliver(root,args.version,args.label,args.video,args.note,args.listened,args.visual)
+        elif cmd=="deliver":r=cut.deliver(root,args.version,args.label,args.video,args.note,args.listened,args.visual,args.screen)
     report(r)
 if __name__=="__main__": sys.exit(cli(main))
