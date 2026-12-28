@@ -4,6 +4,8 @@
 
 ## 仓库结构
 
+使用短剧工作流前，请让接手的 AI 按[完整安装指南](direct-ai-short-drama/references/install.md)装好 Remotion 技能与运行环境、OpenMontage Studio 和 MCP、Grok 编译器、媒体工具与生成入口，完成中文试渲和连接验收。指南开头有可以直接转发的安装指令。
+
 每个 skill 独立占用一个以 skill 命名的文件夹，内部至少包含：
 
 - `SKILL.md`：Skill 元数据（YAML frontmatter）与说明

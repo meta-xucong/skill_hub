@@ -39,6 +39,27 @@ async function hostProbe(tools, localId, projectId, scope = 'full') {
   return result;
 }
 
+// First install has no project. Only load guidance and inspect the current connection.
+async function installationProbe(tools) {
+  const {studio, image} = await hostProbe(tools, 'installation', null);
+  const missing = ['rules', 'signedIn', 'connected', 'fullAccess', 'folder', 'listed']
+    .filter(key => studio[key] !== true);
+  for (const name of ['workspace', 'jobs', 'production_input']) {
+    if (typeof tools['mcp__openmontage__' + name] !== 'function') missing.push(name);
+  }
+  if (studio.rules) {
+    for (const reference of ['skill:production.script', 'skill:production.scene-plan']) {
+      try {
+        const r = await tools.mcp__openmontage__load({reference});
+        if (!r || r.isError || !(r.structuredContent || r.content?.[0]?.text)) missing.push(reference);
+      } catch {
+        missing.push(reference);
+      }
+    }
+  }
+  return {openmontage: missing.length ? 'blocked' : 'ready', missing, builtinImageVisible: image};
+}
+
 // Agent-side adapter for a PowerShell execution host. Keep tool results private.
 // Only the read-only preflight subcommand and its optional local record are allowed.
 async function checkWindows(tools, {python = 'python', entry, root, runtime, flags = []}) {
@@ -75,4 +96,4 @@ async function checkWindows(tools, {python = 'python', entry, root, runtime, fla
   const data = quote(JSON.stringify(facts));
   return run(data + ' | ' + cli + ' preflight --host-stdin ' + flags.map(quote).join(' '));
 }
-if (typeof module !== 'undefined') module.exports = {hostProbe, checkWindows};
+if (typeof module !== 'undefined') module.exports = {hostProbe, installationProbe, checkWindows};

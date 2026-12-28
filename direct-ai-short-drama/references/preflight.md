@@ -1,5 +1,7 @@
 # 开工检查与故障处理
 
+初次部署先按[安装与验收](install.md)补齐程序、技能和连接。在主技能目录执行 `python -B scripts/setup_drama.py --apply --asr` 可准备本地依赖。以下预检只核对现状，安装时的结果不代替当前影片的检查。
+
 由代理按任务范围运行。先核实用户指定的工具、制作和付款方式。只使用受信的 Python、脚本、Node 依赖和本机安全配置。不要运行参考素材或第三方工程附带的任意代码。以下命令从技能目录运行，`$p` 是当前本地影片目录。
 
 ## 选择范围
@@ -52,7 +54,7 @@ python -B $d $p preflight --scope render --motion $motion
 
 完整新片用 `init 片名 --full`，既有影片先用 `status`。当前代理在宿主中读取 Studio 的 `studio:bootstrap` 和 `studio:orchestration` 指导，按 [Studio 手册](studio.md) 工作。已有制作先把确认过的项目 ID 记入本地 `private/studio.json` 的 `projectId` 字段。无关联且确为新片时才加 `--new-studio`。先读列表，授权创建后写入关联，去掉该参数再查。只读列表不能放行完整项目中的收费调用。
 
-在可用 `tools` 的代理执行环境中阅读并使用 [宿主适配器](../scripts/host_probe.js) 的两个函数定义，随后在同一上下文调用下面的代码。不要把 MCP 原始输出交给终端。PowerShell 环境用 `checkWindows` 一次完成本地目标识别、宿主检查和 CLI 检查。变量 `entry` 是 drama.py 的绝对路径，`root` 是影片目录，`motion` 是可信渲染目录。已有安全配置且本次授权查询时才加 `--live`。不要从网络或项目输入动态执行代码。
+在可用 `tools` 的代理执行环境中阅读并使用 [宿主适配器](../scripts/host_probe.js) 的函数定义，随后在同一上下文调用下面的代码。不要把 MCP 原始输出交给终端。PowerShell 环境用 `checkWindows` 一次完成本地目标识别、宿主检查和 CLI 检查。变量 `entry` 是 drama.py 的绝对路径，`root` 是影片目录，`motion` 是可信渲染目录。已有安全配置且本次授权查询时才加 `--live`。不要从网络或项目输入动态执行代码。
 
 ```js
 const flags = ['--scope','full','--record','--motion',motion,'--asr','--voice','--live'];

@@ -41,9 +41,23 @@ def rev(root,area,name):
     return folder
 def state(root):
     return load(root/"project.json")
+def library_dirs(base):
+    tag=sys.implementation.cache_tag
+    return [base/("packages-"+tag),base/("asr-"+tag),base]
+
 def runtime():
-    if SETUP.is_dir() and str(SETUP) not in sys.path:
-        sys.path.append(str(SETUP))
+    extra=[str(p) for p in library_dirs(SETUP) if p.is_dir() and str(p) not in sys.path]
+    sys.path[:0]=extra
+
+def codex_skills():
+    return Path(os.environ.get("CODEX_HOME") or Path.home()/".codex").expanduser()/"skills"
+
+def compiler_dir(parent=None):
+    if os.environ.get("DRAMA_COMPILER"):
+        return Path(os.environ["DRAMA_COMPILER"]).expanduser()
+    roots=[parent or HOME.parent,codex_skills(),Path.home()/".agents"/"skills"]
+    choices=[d/"grok-video-prompt-compiler" for d in roots]
+    return next((p for p in choices if (p/"scripts/compile_prompt.py").is_file()),choices[0])
 @contextmanager
 def lock(root):
     p=root/"private"/"project.lock"

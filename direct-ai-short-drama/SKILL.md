@@ -1,13 +1,15 @@
 ---
 name: direct-ai-short-drama
 display_name: "AI 短剧导演与制作"
-description: "一键复刻爆款视频工作流。从参考片、角色图、文字分镜或已有工程创作、续改和审看 AI 短剧。适合逐镜倒推、OpenMontage 编排、GPT Image 2 首帧、Grok 同期声、对白与口型调试、Remotion 合成和成片交付。"
-version: 2.3.0
+description: "一键复刻爆款视频工作流。用于安装、配置和排查短剧制作环境，或从参考片、角色图、文字分镜和已有工程创作、续改和审看 AI 短剧。涵盖逐镜倒推、OpenMontage 编排、GPT Image 2 首帧、Grok 同期声、对白与口型调试、Remotion 合成和交付。"
+version: 2.4.0
 author: meta-xucong
 agent_created: true
 ---
 
 # AI 短剧导演与制作
+
+完整制作前必须配齐 Remotion 技能和本地渲染环境、OpenMontage Studio 和 MCP 连接、Grok 编译器、Python、Node.js、媒体工具与所选生成入口。首次安装、换机、升级或环境缺失时，先读[安装与验收](references/install.md)，由当前 AI 负责补装、配置、实测和复查。分别报告本地、宿主和生成入口的状态。只做局部任务时按实际需要检查。
 
 从用户想让观众看到、听到、感到什么出发。先看最新意见和认可的素材，再看早期稿。明确哪些要保留、这次想改变什么。一个参考可能只借它的语气，另一个只借它的质感。把选择落实到本片的声音、动作和剪点里。不要让模板替角色做决定。
 

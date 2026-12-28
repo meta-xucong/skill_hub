@@ -1,7 +1,36 @@
 // Offline mocks for the Studio host adapter. No SDK, account or network required.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {hostProbe, checkWindows} = require('../scripts/host_probe.js');
+const {hostProbe, installationProbe, checkWindows} = require('../scripts/host_probe.js');
+
+test('new installation reads Studio guidance and checks the tools without mutation', async () => {
+  const {calls, tools} = mock();
+  for (const tool of ['workspace', 'jobs', 'production_input']) {
+    tools['mcp__openmontage__' + tool] = () => { throw Error('must not execute'); };
+  }
+  const r = await installationProbe(tools);
+  assert.deepEqual(r, {openmontage:'ready', missing:[], builtinImageVisible:true});
+  assert.deepEqual(calls, ['studio:bootstrap','studio:orchestration','setup','list',
+                          'skill:production.script','skill:production.scene-plan']);
+});
+
+test('missing skills or connectors are named without leaking Studio data', async () => {
+  const {tools} = mock();
+  const load = tools.mcp__openmontage__load;
+  tools.mcp__openmontage__load = opt => opt.reference.endsWith('.script')
+    ? {isError:true, content:[{text:'private'}]} : load(opt);
+  const r = await installationProbe(tools);
+  assert.equal(r.openmontage, 'blocked');
+  assert.deepEqual(r.missing, ['workspace','jobs','production_input','skill:production.script']);
+  assert.doesNotMatch(JSON.stringify(r), /private|do-not-print/);
+});
+
+test('an offline host never claims an installation is connected', async () => {
+  const r = await installationProbe({});
+  assert.equal(r.openmontage, 'blocked');
+  assert.ok(r.missing.includes('rules'));
+  assert.equal(r.builtinImageVisible, false);
+});
 
 function mock() {
   const calls = [];

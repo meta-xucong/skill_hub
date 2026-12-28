@@ -8,13 +8,13 @@ from pathlib import Path
 import time
 from decimal import Decimal
 
-from project import insist, load, local, state
+from project import codex_skills, insist, load, local, state
 from slate import money
 import takes
 
 TTL = 600
 IMAGE_MODEL = "gpt-image-2"
-IMAGE_TOOL = Path.home()/".codex/skills/.system/imagegen/scripts/image_gen.py"
+IMAGE_TOOL = codex_skills()/".system/imagegen/scripts/image_gen.py"
 
 
 def binding(root):

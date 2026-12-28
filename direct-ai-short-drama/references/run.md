@@ -1,5 +1,7 @@
 # 执行手册 · 从委托到验收回片
 
+首次使用先完成[安装与验收](install.md)。续拍时 `frame` 默认保留原画幅。若经核看需要等比居中裁切，可加 `--fit 宽x高`，例如竖屏项目用 `--fit 720x1280`，详见[拍摄与回单](shoot.md)。
+
 命令由代理执行。以下是 PowerShell 实例，替换本片的真实项目路径、输入和版本。单纯审片不进入生产。Python 3.12、FFmpeg、ffprobe、Node 与本机可用的媒体连接各自独立。运行 `python -B $d -h` 看入口，运行 `python -B $d $p 子命令 -h` 查参数。脚本不会自动替你发 Studio 请求或填写审美结论。
 
 ```powershell
