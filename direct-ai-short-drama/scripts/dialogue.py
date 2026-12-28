@@ -17,7 +17,30 @@ def clock(shot):
     return number(cut,"edit_seconds",True)
 
 
-def flatten(shot, holds):
+def stage_note(value, name):
+    if not isinstance(value,str) or not value.strip() or any(x in value for x in ("\n","\r","{{dialogue}}")):
+        raise ValueError(name+" 请用一行简短的自然语言说明")
+    if re.search(r"(?i)(?:[\x00-\x1f]|\{\{dialogue\}\}|https?://|\bfile:|[a-z]:[\\/]|(?:^|\s)(?:/|\.\.?[\\/]|\\\\)|\.(?:wav|mp3|m4a|mp4|flac|aac|ogg|opus|wma|aiff|mkv|mov|webm)\b|\bBearer\s+\S+|\bsk-[\w-]{16,})",value):
+        raise ValueError(name+" 只写听感或读法，参考文件留在本地")
+    return value.strip()
+
+
+def delivery(beat):
+    extra=[]
+    if beat.get("voice_note"):
+        extra.append("声线"+beat["voice_note"])
+    if beat.get("reading"):
+        extra.append("读音提示，"+beat["reading"])
+    if not extra:
+        return beat["delivery"]
+    return "以下提示不念出，"+"，".join(x.rstrip("。，") for x in [*extra,beat["delivery"]] if x)
+
+
+def flatten(shot, holds, voices=None):
+    if voices is not None and not isinstance(voices,dict):
+        raise ValueError("voice_notes 按说话人记录听感")
+    voices=voices or {}
+    introduced=set()
     items = []
     for i, line in enumerate(shot.get("lines", [])):
         base = f"L{i+1}"
@@ -65,14 +88,22 @@ def flatten(shot, holds):
             for k in ("cps","spoken_s"):
                 if k in raw:
                     beat[k]=raw[k]
+            # Notes apply to the actor, never to the spoken words or their length.
+            if line["who"] in voices and line["who"] not in introduced:
+                beat["voice_note"]=stage_note(voices[line["who"]],"voice_notes")
+                introduced.add(line["who"])
+            if "reading" in line and "beats" in line and any("reading" in x for x in parts):
+                raise ValueError(base+" 整句或分段选择一处标明读音，以免重复或冲突")
+            if "reading" in raw or (j==0 and "reading" in line):
+                beat["reading"]=stage_note(raw.get("reading",line.get("reading")),tag+" reading")
             items.append(beat)
     return items
 
 
-def plan(shot):
+def plan(shot, voices=None):
     """Drafting works without a still. Only unresolved issues prevent a new take."""
     holds = []
-    beats = flatten(shot, holds)
+    beats = flatten(shot, holds, voices)
     if not beats:
         return None
     sec = number(shot["seconds"],"seconds",True)
@@ -117,7 +148,7 @@ def directions(info, index):
     selected = [b for b in info["beats"] if b["line_index"]==index]
     phrases = []
     for j,b in enumerate(selected):
-        value = "，".join(x.rstrip("。，") for x in (b.get("timing"), b["delivery"]) if x)
+        value = "，".join(x.rstrip("。，") for x in (b.get("timing"), delivery(b)) if x)
         if b["reaction"] and len(selected)>1 and j<len(selected)-1:
             value += "，"+b["reaction"].rstrip("。")
         if len(selected)>1 and value:
@@ -150,7 +181,7 @@ def final_text(shot, draft, dialogue_block, info):
             if dialogue_block not in prompt and clean(l.get("cue")) and clean(l["cue"]) not in prompt:
                 errors.append(f"L{i+1} 送拍稿未保留已审语气，改用 {{{{dialogue}}}} 或同步修订导演稿")
         scoped = any("beats" in l for l in shot["lines"]) or any(
-            b["key"] or b["face"] or b["stress"] or b["subtext"] or b["pause_before_s"] or b["timing"]
+            b.get("voice_note") or b.get("reading") or b["key"] or b["face"] or b["stress"] or b["subtext"] or b["pause_before_s"] or b["timing"]
             for b in info["beats"])
         if scoped and dialogue_block not in prompt:
             errors.append("关键表演段必须原样随台词送拍，使用 {{dialogue}} 插入")

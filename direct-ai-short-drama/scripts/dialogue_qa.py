@@ -23,13 +23,27 @@ def contract(root,job):
     return dialogue.plan(shot)
 
 
+def actor_notes(plan):
+    # A director describes the actor once per shot. Check all that actor's lines.
+    return {b["speaker"]:b["voice_note"] for b in plan["beats"] if b.get("voice_note")}
+
+
 def template(plan,digest,attempt):
-    return dict(attempt=attempt,take_sha256=digest,plan_sha256=fingerprint(plan),
+    sheet=dict(attempt=attempt,take_sha256=digest,plan_sha256=fingerprint(plan),
                 audio_only_checked=False,picture_checked=False,
                 beats=[dict(id=b["id"],speaker=b["speaker"],target=b["line"],delivery=b["delivery"],
                             avoid=b["avoid"],stress=b["stress"],start=None,end=None,
                             heard="",acting="",sync="",audio_ok=None,av_ok=None,explain="")
                        for b in plan["beats"]])
+    notes=actor_notes(plan)
+    for b,row in zip(plan["beats"],sheet["beats"]):
+        if b.get("subtext"):
+            row["subtext"]=b["subtext"]
+        if b.get("reading"):
+            row.update(reading=b["reading"],heard_reading="",reading_ok=None)
+        if b["speaker"] in notes:
+            row.update(voice_note=notes[b["speaker"]],voice_ok=None)
+    return sheet
 
 
 def audio_args(path):
@@ -55,7 +69,7 @@ def audition(root,attempt,version):
                 next="先原速盲听，再看画面。按实听记录，用 compare-takes 可连上下文核对不同演法和剪点。")
 
 
-def samples(path,window=None):
+def samples(path,window=None,*,analyze=True):
     args=audio_args(path)
     if window:
         a,b=(round(t*48000) for t in window)
@@ -65,13 +79,15 @@ def samples(path,window=None):
     a=array.array("f")
     a.frombytes(raw)
     if sys.byteorder!="little":a.byteswap()
+    if not analyze:
+        return a,None
     pitch=None
     runtime()
     try:
         import numpy as np
         import parselmouth as pm
         if len(a)>=4800:
-            f=pm.Sound(np.asarray(a,dtype=float),48000).to_pitch(time_step=.002,pitch_floor=72,pitch_ceiling=500)
+            f=pm.Sound(np.asarray(a,dtype=float),48000).to_pitch(time_step=.002,pitch_floor=72,pitch_ceiling=820)
             pitch=f.xs(),f.selected_array["frequency"]
     except (ImportError,RuntimeError,OSError,ValueError):
         pass
@@ -106,6 +122,7 @@ def evidence(path,plan,sheet,attempt):
     beats=sheet["beats"]
     insist([x["id"] for x in beats]==[x["id"] for x in plan["beats"]],"听审缺段、重复或顺序改变")
     a,pitch=samples(path)
+    notes=actor_notes(plan)
     history={}
     last=0
     details=[]
@@ -127,6 +144,19 @@ def evidence(path,plan,sheet,attempt):
         heard=text1(obs.get("heard"))
         if transcript(heard)!=transcript(b["line"]):
             holds.append(k+" 实听台词与原词有出入")
+        # The recorded plan decides which concerns must be checked. A matching
+        # transcript and even a pitch trace cannot establish pronunciation or identity.
+        if b.get("reading"):
+            heard_reading=obs.get("heard_reading")
+            if obs.get("reading")!=b["reading"]:
+                holds.append(k+" 读音目标与送拍时不同")
+            if not isinstance(heard_reading,str) or not heard_reading.strip() or obs.get("reading_ok") is not True:
+                holds.append(k+" 需复听实际读法并确认 reading_ok")
+            report.update(reading=b["reading"],heard_reading=heard_reading,reading_ok=obs.get("reading_ok"))
+        if b["speaker"] in notes:
+            if obs.get("voice_note")!=notes[b["speaker"]] or obs.get("voice_ok") is not True:
+                holds.append(k+" 角色声线待复听 voice_ok")
+            report.update(voice_note=notes[b["speaker"]],voice_ok=obs.get("voice_ok"))
         for flag in ("audio_ok","av_ok"):
             if obs.get(flag) is not True:
                 holds.append(k+" 未通过 "+flag)
@@ -150,7 +180,7 @@ def evidence(path,plan,sheet,attempt):
     insist(sha(path)==digest,"核验过程中回片改变")
     return dict(attempt=attempt,take_sha256=digest,plan_sha256=fingerprint(plan),sheet_sha256=fingerprint(sheet),
                 beats=details,holds=holds,ready_for_review=not holds,
-                limits="以听审结论为准。数值只描述主声轨的相对变化，不能鉴定情绪或口型。多人重叠和混音会干扰测量。")
+                limits="以听审结论为准。数值只描述主声轨的相对变化，不能鉴定读音、音色身份、情绪或口型。多人重叠和混音会干扰测量。")
 
 
 def check(root,job,sheet_path):

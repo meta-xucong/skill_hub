@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import sys
-import dialogue
+import dialogue, voice_context
 from local_media import cli, file, main_stream, probe, ratio, report, sha, streams
 
 
@@ -81,6 +81,8 @@ def audit(path, plan=None):
     path = file(path)
     root = path.parent
     if plan is None:plan = json.loads(path.read_text(encoding="utf-8-sig"))
+    if path.name=="plan.json":
+        plan=voice_context.resolved(root,plan)
     shots = plan["shots"]
     insist(isinstance(shots,list) and shots,"没有镜头，请先写分镜")
     ar = ratio(plan["ratio"])
@@ -154,7 +156,7 @@ def audit(path, plan=None):
             seconds = money(s["seconds"])
             insist(seconds>0,f"{tag} 申请时长须大于零")
             row["seconds"]=str(seconds.normalize()) if seconds%1 else str(int(seconds))
-            voice=dialogue.plan(s)
+            voice=dialogue.plan(s,plan.get("voice_notes"))
             if voice:
                 row["dialogue"]=voice
                 hold.extend(voice["timing"]["holds"])

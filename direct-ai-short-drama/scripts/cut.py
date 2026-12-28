@@ -4,6 +4,7 @@ from pathlib import Path
 from local_media import run, streams, main_stream, ratio, sha
 from project import media, load, save, safeid, rev, local, text1, insist, HOME, HERE, file
 from slate import audit
+import final_listen
 
 def integer(x):
     insist(type(x)==int and x>=0,"帧以非负整数计")
@@ -146,14 +147,22 @@ def build(root,version,edl):
     status=checkfilm(target,tl,srt,folder/"technical.json")
     return dict(technical=status,frames=cursor,folder=str(folder),preview="film.mp4 仅外置字幕、无动效。含动效请输出 motion 成片",audio="master.wav")
 
-def verify(root,v,rendered,base=None):
+def verify(root,v,rendered,base=None,listen=None):
     folder=local(root,"edits/"+safeid(v))
     srt=folder/"film.srt"
     path=media(root,rendered)
     report=folder/(safeid(path.stem)+".qa.json")
-    return dict(technical=checkfilm(path,folder/"timeline.json",srt if srt.exists() else None,report,base),report=str(report))
+    if listen:
+        insist(not local(root,"reviews/"+safeid(listen)).exists(),"听审版本已存在，请用新名字")
+    status=checkfilm(path,folder/"timeline.json",srt if srt.exists() else None,report,base)
+    result=dict(technical=status,report=str(report))
+    if status=="pass" and listen:
+        result["listening"]=final_listen.make(root,v,rendered,listen)
+    elif status=="pass" and load(folder/"timeline.json").get("dialogue"):
+        result["next"]="技术检查通过。对实际导出运行 listen-final，听完并复看后再交付。"
+    return result
 
-def deliver(root,v,label,rendered,note):
+def deliver(root,v,label,rendered,note,listened=None):
     folder=local(root,"edits/"+safeid(v))
     video=media(root,rendered)
     report=folder/(safeid(video.stem)+".qa.json")
@@ -163,12 +172,19 @@ def deliver(root,v,label,rendered,note):
     insist(not load(folder/"motion/edit.json").get("fx") or video!=folder/"film.mp4","有动效，请验收并选用渲染版")
     note=text1(note)
     srt=folder/"film.srt"
+    receipt=final_listen.confirm(root,v,rendered,listened) if listened else None
     approval=audit(root/"plan.json")
     dest=rev(root,"delivery",label)
     result=checkfilm(video,folder/"timeline.json",srt if srt.exists() else None,dest/"qa.json")
     insist(result=="pass","最终复核未通过")
     shutil.copyfile(video,dest/"film.mp4")
+    insist(sha(dest/"film.mp4")==q["sha256"]==load(dest/"qa.json")["sha256"],"交付时成片发生了变化")
     if srt.exists():shutil.copyfile(srt,dest/"film.srt")
+    if receipt:
+        insist(receipt["video_sha256"]==q["sha256"] and
+               (sha(dest/"film.srt") if (dest/"film.srt").exists() else None)==receipt["subtitle_sha256"],
+               "听审素材和交付内容不一致")
+        save(dest/"listened.json",receipt)
     save(dest/"review.txt",note+"\n")
     save(dest/"cost.json",{k:approval[k] for k in ("currency","settled_known","unsettled_or_unreported","freeze")})
     items=[Path(n) for n in ["timeline.json","motion/index.jsx","motion/package.json","motion/package-lock.json","motion/edit.json","motion/public/master.wav"]]
@@ -182,4 +198,4 @@ def deliver(root,v,label,rendered,note):
     with zipfile.ZipFile(pack) as z:
         insist(z.testzip() is None and len(z.namelist())==len(items),"压缩包校验失败")
     save(dest/"sha256.json",{f.name:sha(f) for f in dest.iterdir() if f.is_file()})
-    return {"delivery":str(dest),"editable":"标准化分镜、中间片、总混、字幕与动效，原回片和私有订单留在本项目"}
+    return {"delivery":str(dest),"final_listening":listened or "未关联终混听审记录","editable":"标准化分镜、中间片、总混、字幕与动效，原回片和私有订单留在本项目"}
