@@ -205,7 +205,7 @@ def main():
         elif cmd=="screen-mark":r=performance.mark(root,args.version,args.verdict,args.note,args.take)
         elif cmd=="anchor":
             r=anchors.prepare(root,args.shot,int(args.frame),args.output,layout=args.layout,
-                              guide=args.pose_guide,join=args.join)
+                              guide=args.pose_guide,join=args.join,window=args.window,marks=args.mark)
         elif cmd=="visual":r=visual.make(root,args)
         elif cmd=="visual-rebuild":r=visual.rebuild(root,args.version,args.output)
         elif cmd=="visual-mark":r=visual.mark(root,args.version,args.verdict,args.note,args.use)

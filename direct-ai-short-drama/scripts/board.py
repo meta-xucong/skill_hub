@@ -89,6 +89,9 @@ def build(root,version):
             spoken.extend(indexes)
             picture=text1(sub.get("picture") or " → ".join((s["start"],s["action"],s["end"])))
             look=visual.direction(p,s)
+            if "look" in s:
+                local_view=visual.setting(p,s)+" "+text1(sub.get("camera",s["camera"]))
+                look=" · ".join(v for v in (local_view,look) if v)
             if look:picture+=" · "+look
             method=sub.get("source",s.get("medium","supplied" if s["mode"]=="reuse" else "generated"))
             insist(method in ("authored","mixed","generated","supplied","stock"),"未识别素材类型")
@@ -116,6 +119,7 @@ def build(root,version):
                 intent+=" · "+acting
             script.extend(["Screen intent: "+intent+(" · "+look if look else ""),""])
             cards.append(dict(scene=scene,id=sid,k=k,label=text1(sub["label"]),start=fmt(cursor),end=fmt(cursor+secs),
+                setting=visual.setting(p,s),
                 line=" ".join(lines[i] for i in indexes),picture=picture,source=method,
                 camera=text1(sub.get("camera",s["camera"])),sound=sound))
             cursor+=secs
@@ -125,7 +129,9 @@ def build(root,version):
         send=results[k]
         still=None
         if s["mode"]=="first_frame" and not s.get("after") and send["result"]!="reuse" and not s.get("image"):
-            desc=[text1(p.get("look","自然光写实")),"单张 "+p["ratio"]+" 场景开场画面。",text1(s["camera"])]
+            insist(not any(visual.superseded(p,s,s.get(k)) for k in ("still","start","final_prompt")),
+                   "首帧或送拍稿仍含旧环境整行，先统一取景")
+            desc=[text1(visual.setting(p,s) or "自然光写实"),"单张 "+p["ratio"]+" 场景开场画面。",text1(s["camera"])]
             if visual.direction(p,s):desc.append(visual.direction(p,s))
             desc+=[text1(n)+"，"+text1(p["cast"][n]) for n in s.get("people",[])]
             desc += [text1(s.get("still") or s["start"]),"保留自然比例、空间、道具和动作余量。每个角色只出现一次。无字幕、水印、多格或三视图排版。"]
@@ -135,7 +141,7 @@ def build(root,version):
         if s["mode"]=="first_frame" and s.get("after") and send["result"]!="reuse":
             batches[-1]["continuation"]=dict(command="anchor", parent=s["after"],
                 layout=s.get("still") or s["start"], pose_guide=False,
-                next="按实际动作写开场位置。用原始外观依据生成单幅首帧，原始抽帧只用于动作。")
+                next="保留现场的相对位置与状态。换景别先统一环境和机位，必要时用 --window、--mark 推算取景。只用原始外观依据生图。")
     head=["# Scene plan — "+title,"","## Film","- throughline: "+through,
         "- timing: "+("locked" if p.get("locked_to") else "estimated"),
         "- deliverable: "+text1(p.get("deliverable","MP4，原声与同版中文字幕")),
@@ -157,7 +163,7 @@ def build(root,version):
         body.extend([f"### {scene} — {text1(spec['label'])} — {c[0]['start']}–{c[-1]['end']}",
             "Purpose: "+purpose,"Viewer takeaway: "+text1(spec.get("takeaway",purpose)),"Medium: "+medium,
             "Rationale: "+text1(spec["why"]),"Evidence boundary: "+text1(spec.get("evidence","原创剧情")),
-            "Visual:","- Setting: "+text1(spec.get("setting") or p["look"]),
+            "Visual:","- Setting: "+text1(spec.get("setting") or c[0]["setting"]),
             "- Subject motion: "+" / ".join(row["picture"] for row in c),
             "- Camera: "+c[0]["camera"]])
         for key,label in (("assets","Assets"),("overlays","Overlays"),("basis","Generation basis"),("placement","Placement and motion")):
@@ -220,14 +226,14 @@ def compiler(root,k,out,plugin):
     insist(all(0<=float(t)<=span for t,_ in beats),"剧情动作超出入片窗口")
     pacing=dict(mode="real_time",beats=[dict(time_seconds=t,event=e) for t,e in beats]) if beats else {}
     spec=dict(version=1,model=p["model"],duration_seconds=sec,edit_seconds=span,ratio=p["ratio"],resolution=p["resolution"],
-        actor_count=len(names),scene_count=1,subject=subject,scene=p["look"]+" "+s["label"],
+        actor_count=len(names),scene_count=1,subject=subject,scene=visual.setting(p,s)+" "+s["label"],
         reference=dict(kind="multi_person" if len(names)>1 else "single_person",usage="i2v_first_frame",role_aware_channel="unknown",
             source_ratio=p["ratio"],framing=s.get("framing","unknown"),has_stickers=False,has_transparency=False,scene_matches_final=True,
             input_ledger={"assets":[dict(id=s["image"],route="direct_input",role="first_frame",verdict="approved",reason=s["checked"],sha256=row["image_sha256"])]}),
         camera=dict(locked=s.get("locked"),full_body=None,lens=s["camera"]),identity=dict(body_locked=True),outfit_changes=[],
         audio=dict(native_audio_required=True,native_dialogue=bool(lines),language=language),
         continuity=dict(mode="strict",anchors=[
-            dict(id="action",subject="blocking",priority="critical",visibility="visible",start_state=s["start"],end_state=s["end"],change_policy="declared",change=s["action"]),
+            dict(id="action",subject="blocking",priority="critical",visibility="visible",start_state=(s["start"]+" "+row.get("opening","")).strip(),end_state=s["end"],change_policy="declared",change=s["action"]),
             dict(id="guard",subject="continuity",visibility="offscreen_allowed",priority="critical",start_state=guard,change_policy="fixed")]),
         pacing=pacing,narrative=dict(objective=s["label"],required_events=[s["action"],s["end"]]),
         performance=dict(dialogue_beats=lines,**{x:s[x] for x in ("lead_s","tail_s","rehearsal_s") if x in s}),

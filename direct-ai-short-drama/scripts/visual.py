@@ -8,6 +8,22 @@ from project import fingerprint, insist, load, local, media, rev, safeid, save, 
 from dialogue import stage_note
 
 
+def setting(plan, shot):
+    """A complete local setting can replace an incompatible scene-wide default."""
+    if "look" in shot:
+        return stage_note(shot["look"],"本镜环境")
+    return plan.get("look")
+
+
+def superseded(plan, shot, text):
+    """Match a whole stale direction, not substrings in dialogue or new prose."""
+    prior = plan.get("look")
+    if "look" not in shot or not isinstance(prior,str) or not prior.strip():
+        return False
+    prior = prior.strip()
+    return prior not in setting(plan,shot) and any(line.strip()==prior for line in (text or "").splitlines())
+
+
 def direction(plan, shot):
     note = shot.get("visual_note", plan.get("visual_note", ""))
     if note == "":
@@ -19,7 +35,7 @@ def direction(plan, shot):
 
 
 def needed(plan, shot):
-    return bool(shot.get("after") or any(s.get("after")==shot["id"] for s in plan["shots"])
+    return bool("look" in shot or shot.get("after") or any(s.get("after")==shot["id"] for s in plan["shots"])
                 or plan.get("references") or direction(plan, shot)
                 or shot.get("input_record") or shot.get("visual_review"))
 
@@ -75,10 +91,12 @@ def context(root, plan, shot):
         insist(anchor["sha256"] == original["sha256"], "本段最初素材已改变")
         anchor["frame"] = ((original.get("visual_review") or {}).get("use") or [0])[0]
         refs.append(anchor)
-    return dict(shot=shot["id"], refs=refs, note=direction(plan, shot),
-                design=fingerprint([plan.get("look"), plan.get("continuity"), shot.get("start"),
-                                    shot.get("action"), shot.get("end"),
-                                    [plan.get("cast", {}).get(p) for p in shot.get("people", [])]]))
+    design=[setting(plan,shot), plan.get("continuity"), shot.get("start"),
+            shot.get("action"), shot.get("end"),
+            [plan.get("cast", {}).get(p) for p in shot.get("people", [])]]
+    if "look" in shot:
+        design.append(shot.get("camera"))
+    return dict(shot=shot["id"], refs=refs, note=direction(plan, shot),design=fingerprint(design))
 
 
 def candidate(root, plan, shot, image, frame=None, join=None):
@@ -101,17 +119,23 @@ def candidate(root, plan, shot, image, frame=None, join=None):
                     origin=src, rebuilt=bool(join))
         if join:
             import anchors
-            evidence = anchors.binding(root, plan, shot, data)
+            evidence, opening = anchors.binding(root, plan, shot, data)
             if evidence:
                 data["anchor"] = evidence
+            if opening:
+                data["opening"] = opening
     else:
         insist(frame is None and not join, "只有衔接镜头使用 --frame 或 --join")
     return data
 
 
 def input_id(root, plan, shot, *, new_order=False):
+    return fingerprint(checked_input(root,plan,shot,new_order=new_order))
+
+
+def checked_input(root, plan, shot, *, new_order=False):
     if shot["mode"] != "first_frame":
-        return fingerprint(context(root, plan, shot))
+        return context(root, plan, shot)
     proof = shot.get("visual_review")
     record = proof or shot.get("input_record") or {}
     frame, join = record.get("frame"), record.get("join")
@@ -125,7 +149,7 @@ def input_id(root, plan, shot, *, new_order=False):
         check_record(root, proof, data)
     else:
         check_drift(root, record)
-    return fingerprint(data)
+    return data
 
 
 def take_data(root, plan, order):
@@ -390,7 +414,11 @@ def rebuild(root, version, output):
     insist(current==data, "重建依据已变，请重新核图")
     if origin:
         import anchors
+        previous = load(anchors.manifest(root,data["image"]["file"])) if data.get("anchor") else {}
+        framing = previous.get("framing") or {}
         task = anchors.prepare(root, shot["id"], data["frame"], output, join=origin["file"],
+                               layout=previous.get("layout"), guide=previous.get("guide",False),
+                               window=framing.get("window"), marks=framing.get("marks"),
                                correction="需要纠正的偏差。"+decision["observation"])
         return dict(task, source_review=version)
     dst=local(root,"stills/"+safeid(output)+".png")
@@ -405,7 +433,7 @@ def rebuild(root, version, output):
         notes.append(f'第{len(refs)}张是外观依据，{ref["label"]}。以原始参考决定主体特征，以场景原图核对环境。')
     roles=[text1(name)+"，"+text1(plan["cast"][name]) for name in shot.get("people",[])]
     notes.extend(["重建一张 "+plan["ratio"]+" 的开场画面，保留必要的动作余量，输出单一场景。",
-                  *roles,plan.get("look"),plan.get("continuity"),shot.get("camera"),
+                  *roles,setting(plan,shot),plan.get("continuity"),shot.get("camera"),
                   shot.get("still") or shot.get("start"),data["note"],
                   "需要纠正的偏差。"+decision["observation"]])
     prompt="\n".join(stage_note(text1(v),"重建说明") for v in notes if v)

@@ -438,5 +438,147 @@ class Review(unittest.TestCase):
             anchors.prepare(self.r,"P02",23,"new")
 
 
+
+    def test_view_intersection_uses_visible_part_of_actual_join(self):
+        pose={"origin":{"file":"stills/a.png"}}
+        result=anchors.compose(self.r,pose,"16:9",[80,0,160,90],[
+            ["扣子",120,9,40,9],["盒沿",70,18,20,9],["台面",80,90,160,45]])
+        self.assertEqual(result["size"],[320,180])
+        self.assertIn("扣子横向25.0%至50.0%、纵向10.0%至20.0%",result["opening"])
+        self.assertIn("盒沿仅露出部分横向0.0%至6.2%",result["opening"])
+        self.assertIn("台面在画外",result["opening"])
+
+    def test_view_allows_portrait_and_unchanged_frame(self):
+        pose={"origin":{"file":"stills/a.png"}}
+        t=anchors.compose(self.r,pose,"9:16",[80,0,90,160],[["瓶子",125,80,45,80]])
+        self.assertIn("横向50.0%至100.0%、纵向50.0%至100.0%",t["opening"])
+        self.assertEqual(anchors.compose(self.r,pose,"16:9",marks=[["物件","0","0","11","20"]])["window"],[0,0,320,180])
+        self.assertEqual(anchors.compose(self.r,pose,"16:9"),{})
+
+    def test_invalid_window_and_bad_marks_do_not_become_a_still_task(self):
+        pose={"origin":{"file":"stills/a.png"}}
+        for window in ([-1,0,160,90],[0,0,320,100],[0,0,320,0],[2,3,320,180],[0,0,20],[False,0,320,180]):
+            with self.subTest(window=window),self.assertRaises(ValueError):
+                anchors.compose(self.r,pose,"16:9",window)
+        for marks in ([["a",0,0,0,30]],[["a",0,0,1,1]]*2,[["https://bad",1,1,1,1]],
+                      [["a",0,0,400,12]],[["a",0,0,12.5,12]],[["x",0,0,12]]):
+            with self.subTest(marks=marks),self.assertRaises(ValueError):
+                anchors.compose(self.r,pose,"16:9",marks=marks)
+
+    def test_local_setting_replaces_scene_in_still_board_and_custom_send(self):
+        p=load(self.plan)
+        p["shots"][0]["look"]="暗色工作台，散射光"
+        save(self.plan,p,True)
+        board.build(self.r,"b")
+        task=load(self.r/"boards/b/tasks.json")["work"][0]["image_task"]
+        for body in (read(self.r/"boards/b/SCRIPT.md"),read(self.r/"boards/b/SCENE_PLAN.md"),
+                     task["prompt"],self.row()["send_prompt"]):
+            self.assertNotIn(p["look"],body)
+            self.assertIn("暗色工作台",body)
+        self.assertIn("固定近景",self.row()["send_prompt"])
+        self.approve(None)
+        p=load(self.plan)
+        p["shots"][0]["final_prompt"]+="\n"+p["look"]
+        save(self.plan,p,True)
+        with self.assertRaisesRegex(ValueError,"统一取景"):
+            takes.prepare(self.r,"P01")
+
+    def test_old_setting_held_before_still_but_spoken_words_remain(self):
+        self.accept()
+        p=load(self.plan)
+        shot=p["shots"][1]
+        shot.update(look="室外摊前，傍晚",final_prompt=p["look"]+"\n切到室外。")
+        save(self.plan,p,True)
+        with self.assertRaisesRegex(ValueError,"先统一取景"):
+            anchors.prepare(self.r,"P02",23,"stale")
+        self.assertFalse((self.r/"stills/stale-pose.png").exists())
+        self.assertFalse(visual.superseded(p,shot,"她在想念「"+p["look"]+"」。"))
+        shot["final_prompt"]="手放下。"
+        p["shots"][0].update(look="窗外树下",still=p["look"])
+        p["orders"]=[]
+        for k in ("image","approved_sha256","visual_review","input_record"):
+            p["shots"][0].pop(k,None)
+        save(self.plan,p,True)
+        with self.assertRaisesRegex(ValueError,"统一取景"):
+            board.build(self.r,"old")
+
+    def test_no_guide_window_uses_new_scale_and_no_old_coordinate_origin(self):
+        self.accept()
+        task=anchors.prepare(self.r,"P02",23,"window",window=[16,9,160,90])
+        self.assertIn("约放大2.00倍",task["input"]["prompt"])
+        self.assertNotIn("取原画横向",task["input"]["prompt"])
+        self.assertNotIn("window-pose.png"," ".join(task["input"]["referenced_image_paths"]))
+
+    def test_local_view_binds_unlinked_still_even_without_visual_review(self):
+        p=load(self.plan)
+        p["shots"]=p["shots"][:1]
+        p.update(references=[],visual_note="")
+        p["shots"][0].update(look="自然光木台")
+        save(self.plan,p,True)
+        self.approve(None)
+        self.assertEqual(self.row()["result"],"candidate")
+        p=load(self.plan)
+        p["shots"][0]["camera"]="从侧面接近"
+        save(self.plan,p,True)
+        self.assertEqual(self.row()["result"],"resolve")
+
+    def test_projection_reaches_final_request_without_pose_and_binds_approval(self):
+        self.accept()
+        p=load(self.plan)
+        p["shots"][1]["look"]="保留原木纹，平视"
+        save(self.plan,p,True)
+        task=anchors.prepare(self.r,"P02",23,"boxed",layout="左手刚要翻面",window=[80,0,160,90],
+                             marks=[["盒子",0,120,40,50],["袖口",100,10,10,10]])
+        body=task["input"]["prompt"]
+        self.assertNotIn(p["look"],body)
+        self.assertIn(self.note,body)
+        self.assertIn("保留原木纹",body)
+        self.assertNotIn("boxed-pose.png"," ".join(task["input"]["referenced_image_paths"]))
+        self.assertIn("盒子在画外",body)
+        self.assertIn("袖口横向12.5%",body)
+        shutil.copyfile(self.r/"stills/b.png",task["destination"])
+        f=task["verify"]["image"]
+        drama.approve(self.r,"P02",f,sha(self.r/f),"用本地信号代替独立首图","测试信号",23)
+        _,row,fields,_,_=takes.prepare(self.r,"P02")
+        self.assertIn(row["opening"],body)
+        self.assertEqual(fields["prompt"].count(row["opening"]),1)
+        self.assertIn("固定近景",fields["prompt"])
+        path=self.r/task["record"]
+        info=load(path)
+        info["framing"]["marks"][1][1]+=1
+        save(path,info,True)
+        with self.assertRaisesRegex(ValueError,"位置已变"):
+            takes.prepare(self.r,"P02")
+
+    def test_rebuild_preserves_local_layout_and_spatial_input(self):
+        self.accept()
+        t=anchors.prepare(self.r,"P02",23,"boxed",layout="左手停在袖边",guide=True,
+                          window=[80,0,160,90],marks=[["扣子",90,30,20,20]])
+        shutil.copyfile(self.r/"stills/b.png",t["destination"])
+        self.sheet("bad",**t["verify"])
+        visual.mark(self.r,"bad","drift","手指盖住了扣子")
+        task=visual.rebuild(self.r,"bad","again")
+        for k in ("framing","layout","guide"):
+            self.assertEqual(load(self.r/t["record"])[k],load(self.r/task["record"])[k])
+        self.assertIn("左手停在袖边",task["input"]["prompt"])
+        self.assertIn("手指盖住了扣子",task["input"]["prompt"])
+
+    def test_legacy_manifest_is_still_usable(self):
+        self.accept()
+        task=anchors.prepare(self.r,"P02",23,"past")
+        path=self.r/task["record"]
+        rec=load(path)
+        p=load(self.plan)
+        shot=p["shots"][1]
+        pose=visual.candidate(self.r,p,shot,rec["pose"],23)
+        rec.pop("framing")
+        rec.update(schema=1,prompt=anchors._recipe(p,shot,pose,rec["layout"],False,None))
+        save(path,rec,True)
+        shutil.copyfile(self.r/"stills/b.png",task["destination"])
+        f=task["verify"]["image"]
+        drama.approve(self.r,"P02",f,sha(self.r/f),"历史任务未改图","本地样本",23)
+        self.assertEqual(self.row(1)["result"],"candidate")
+
+
 if __name__ == "__main__":
     unittest.main()
