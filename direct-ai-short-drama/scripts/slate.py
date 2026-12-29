@@ -43,7 +43,8 @@ def draft(plan, shot, warn, voice=None, block=None):
     cast = plan.get("cast",{})
     people = shot.get("people",[])
     insist(isinstance(people,list) and len(set(people)) == len(people), "people 需为不重复的角色列表")
-    text = [str(plan.get("look","")).strip(),record(shot,"camera")]
+    from visual import setting
+    text = [str(setting(plan,shot) or "").strip(),record(shot,"camera")]
     if people:
         text.append("出镜安排。" + "　".join(f"{p}，{record(cast,p)}" for p in people))
     text.extend([record(shot,"start"),record(shot,"action")])
@@ -178,11 +179,8 @@ def audit(path, plan=None):
                 import anchors
                 actual=anchors.in_motion(actual)
                 stamp=hashlib.sha256(actual.encode("utf8")).hexdigest()
-            row.update(send_prompt=actual,prompt_sha256=stamp)
             hold.extend(issues)
             row["prompt_issues"]=issues
-            if plan.get("provider",{}).get("max_prompt_bytes") is not None and len(actual.encode("utf8"))>int(plan["provider"]["max_prompt_bytes"]):
-                hold.append("实际送拍正文超过已声明的接口字节上限")
             parent=s.get("after")
             if parent:
                 insist(parent in states,f"{tag} 依赖 {parent}，请先列出上游镜头")
@@ -211,9 +209,30 @@ def audit(path, plan=None):
             linked = parent and mode=="first_frame"
             if (linked or ((root/"project.json").is_file() and visual.needed(plan,s))) and (mode!="first_frame" or s.get("image")):
                 try:
-                    row["visual_input"]=visual.input_id(root,plan,s,new_order=True)
+                    data=visual.checked_input(root,plan,s,new_order=True)
+                    row["visual_input"]=fingerprint(data)
+                    if data.get("opening"):
+                        row["opening"]=data["opening"]
                 except (OSError,ValueError,KeyError) as err:
                     hold.append("先核对画面依据。"+str(err))
+            # Bind the opening to the actual request, including a custom final_prompt.
+            notes=[]
+            if "look" in s:
+                local_look=visual.setting(plan,s)
+                if visual.superseded(plan,s,actual):
+                    hold.append("送拍稿仍含被本镜替换的整段场景说明，先统一取景")
+                notes.append(local_look)
+            if "look" in s or row.get("opening"):
+                notes.append(record(s,"camera"))
+            if row.get("opening"):
+                notes.append(row["opening"])
+            extra=[v for v in dict.fromkeys(notes) if v not in actual]
+            if extra:
+                actual="开场位置与机位，不念出。"+" ".join(extra)+"\n"+actual
+                stamp=hashlib.sha256(actual.encode("utf8")).hexdigest()
+            row.update(send_prompt=actual,prompt_sha256=stamp)
+            if plan.get("provider",{}).get("max_prompt_bytes") is not None and len(actual.encode("utf8"))>int(plan["provider"]["max_prompt_bytes"]):
+                hold.append("实际送拍正文超过已声明的接口字节上限")
             key = fingerprint([mode,plan.get("route"),plan.get("model"),plan.get("resolution"),
                                str(ar),row["seconds"],row["send_prompt"],row.get("image_sha256"),s.get("options",{})])
             row["fingerprint"]=key
