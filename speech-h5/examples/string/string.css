@@ -1,0 +1,12 @@
+html{--display:"Songti SC","STSong","SimSun",serif;--radius:4px}
+#root .space{background:radial-gradient(ellipse at 80% 48%,color-mix(in srgb,var(--secondary) 13%,transparent),transparent 69%),var(--paper)}
+#root .signature svg{display:none}
+#root .signature:before{content:"♪";color:var(--accent);font-size:1.6em}
+#root .space:after{content:"";display:block;position:absolute;inset:auto 9% 21% 9%;height:2px;background:var(--accent);box-shadow:0 -6px var(--edge),0 6px var(--edge);transform-origin:left;pointer-events:none}
+#root[data-variant=half] .space:after{left:50%}
+#root:is([data-variant=whole],[data-variant=half]) .space:after{animation:pluck .6s 2 alternate ease-out}
+#root[data-variant=half] .space:after{animation-duration:.3s;animation-iteration-count:4}
+#root .core h1,#root .words h1{letter-spacing:.025em}
+#root .group{border-top:1px solid var(--edge)}
+@keyframes pluck{0%,100%{transform:scaleY(1)}30%{transform:scaleY(2.4)}70%{transform:scaleY(.6)}}
+@media(max-width:800px),(max-height:540px){#root .space:after{bottom:calc(var(--foot) + 1.6vh)}}

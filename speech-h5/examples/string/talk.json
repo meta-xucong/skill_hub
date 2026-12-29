@@ -1,0 +1,42 @@
+{
+  "title": "一根弦的秘密",
+  "accent": "秘密",
+  "byline": "听觉实验",
+  "chapters": [
+    {
+      "id": "listen",
+      "title": "听见振动",
+      "branches": [
+        {
+          "id": "instrument",
+          "title": "一根弦",
+          "pages": [
+            {
+              "id": "experiment",
+              "title": "按住中点，再拨一次",
+              "views": [
+                {
+                  "id": "before",
+                  "label": "先听",
+                  "text": "先听空弦。"
+                },
+                {
+                  "id": "observe",
+                  "label": "看细节",
+                  "mode": "detail",
+                  "lead": "看清手指按在哪里。"
+                },
+                {
+                  "id": "after",
+                  "label": "再听",
+                  "title": "声音变高了",
+                  "accent": "变高了"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

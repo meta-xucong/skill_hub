@@ -1,0 +1,4 @@
+interface:
+  display_name: "演讲 H5"
+  short_description: "按本题独立设计双主题演讲、页内演示、翻页笔和手机交互"
+  default_prompt: "请用 $speech-h5 根据这次的内容和受众独立设计演讲 H5，完成明暗两版和交互验收。"

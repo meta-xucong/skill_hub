@@ -1,0 +1,32 @@
+{
+  "path": [
+    "before",
+    "observe",
+    "after"
+  ],
+  "expect": {
+    "after": {
+      "title": "声音变高了"
+    }
+  },
+  "must": [
+    "按住中点，再拨一次"
+  ],
+  "cases": {},
+  "reveal": [
+    {
+      "term": "声音变高了",
+      "at": "after"
+    }
+  ],
+  "gates": [
+    {
+      "at": "after",
+      "task": "听觉判别",
+      "takeaway": "音高发生变化",
+      "wrong": "只听音量",
+      "evidence": "当场对照",
+      "avoid": "声音变响了"
+    }
+  ]
+}

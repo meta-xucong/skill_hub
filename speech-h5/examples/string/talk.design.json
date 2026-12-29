@@ -1,0 +1,25 @@
+{
+  "name": "琴弦与木纹",
+  "home": "index",
+  "lettering": "line",
+  "style": "string.css",
+  "dark": {
+    "paper": "#261B16",
+    "ink": "#F9ECCA",
+    "accent": "#F9B055",
+    "secondary": "#E28D54",
+    "surface": "#36271F"
+  },
+  "light": {
+    "paper": "#FFF7E5",
+    "ink": "#311E12",
+    "accent": "#8B360F",
+    "secondary": "#9B4D26",
+    "surface": "#F7E9CF"
+  },
+  "variants": {
+    "before": "whole",
+    "observe": "node",
+    "after": "half"
+  }
+}
