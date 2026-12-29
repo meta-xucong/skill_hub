@@ -2,6 +2,14 @@
 
 个人 AI Skill 集合仓库。用于统一收纳、版本化、分享我自己编写的 WorkBuddy / CodeBuddy Skill，便于复用与演进。
 
+## 安装演讲 H5
+
+[功能与使用方法](speech-h5/README.md) · [依赖清单与自动安装](speech-h5/references/install.md)
+
+第一次用，把下面这段直接发给 Codex。
+
+> 请按 https://github.com/meta-xucong/skill_hub/blob/master/speech-h5/references/install.md 给我安装 speech-h5 完整版。先检查，缺什么自动补什么，包括 Motion Atlas、Product Design、Remotion 和浏览器验收环境。保留已有安装和改动，完成后跑示例，告诉我哪些已通过、哪些还需要我授权。
+
 ## 仓库结构
 
 使用短剧工作流前，请让接手的 AI 按[完整安装指南](direct-ai-short-drama/references/install.md)装好 Remotion 技能与运行环境、OpenMontage Studio 和 MCP、Grok 编译器、媒体工具与生成入口，完成中文试渲和连接验收。指南开头有可以直接转发的安装指令。

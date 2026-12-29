@@ -2,8 +2,8 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{createHash}=require('node:crypto')
 const {pathToFileURL}=require('node:url'),http=require('node:http')
 let playwright
-try{playwright=require(require.resolve('playwright',{paths:[process.cwd(),__dirname,path.join(require("node:os").homedir(),".codex","skill-deps","speech-h5"),...(process.env.NODE_PATH||'').split(path.delimiter)]}))}
-catch(e){throw Error('需要本地的 playwright 和 Chromium。先在制作目录安装，或设置 NODE_PATH 后复测。')}
+try{playwright=require('./browser.cjs')().playwright}
+catch(e){throw Error('未找到可用的 Playwright，请从 speech-h5 目录运行 python -B -X utf8 scripts/setup.py --check。')}
 const out=path.resolve(process.argv[2]||'成品'), info=JSON.parse(fs.readFileSync(path.join(out,'build.json'),'utf8'))
 const site=path.join(out,'site'),evidence=path.join(out,'qa')
 fs.mkdirSync(evidence,{recursive:true})
