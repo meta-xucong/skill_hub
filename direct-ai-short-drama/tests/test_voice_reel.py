@@ -74,6 +74,8 @@ class LocalTests(unittest.TestCase):
         a=load(marks)
         b=load(marks.with_name('reveal.json'))
         self.assertEqual(a['audio_sha256'],sha(Path(out['audio'])))
+        self.assertEqual(out['preview_input']['sha256'], a['audio_sha256'])
+        self.assertEqual(out['preview_input']['source'], 'reviews/m/blind.wav')
         self.assertEqual(a['audio_sha256'],b['audio_sha256'])
         self.assertEqual([c['group'] for c in a['clips']],[0,1,1,2,2])
         self.assertEqual(b['clips'][1]['file'],'inputs/two.wav')

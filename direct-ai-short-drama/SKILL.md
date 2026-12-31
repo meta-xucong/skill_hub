@@ -2,7 +2,7 @@
 name: direct-ai-short-drama
 display_name: "AI 短剧导演与制作"
 description: "一键复刻爆款视频工作流。用于安装、配置和排查短剧制作环境，或从参考片、角色图、文字分镜和已有工程创作、续改和审看 AI 短剧。涵盖逐镜倒推、OpenMontage 编排、GPT Image 2 首帧、基于原始参考的跨镜头首帧生成、对手戏排练、Grok 同期声、对白与口型调试、Remotion 合成和交付。"
-version: 2.9.1
+version: 2.9.2
 author: meta-xucong
 agent_created: true
 ---
@@ -36,6 +36,8 @@ agent_created: true
 按[拍摄与回单](references/shoot.md)核对真正发出的图片、提示词、接口能力和费用。试拍能说明问题的镜头，看过回片再决定如何继续。授权和额度只按当前任务核实，凭据不写进稿件。回单不明先查原单，额度不足及时报告并继续取回已受理素材。预检通过不等于允许付费、充值或公开发布。
 
 ## 回片之后
+
+直连对白回片先用 `audition`。需要在会话里听回片、对比或终混时，按[会话试听](references/dialogue.md#会话试听)用 `playReview` 或 `audio-preview`。只发送通过校验的 WAV 副本，禁止临时转码后直接发附件。失败时保留原件，按 `status` 的 `resume` 续审，听审中断不重下单。
 
 用了表演提示的直连镜头，保留好素材用 `shortlisted`。按[试映说明](references/acting.md)对照真实回片，选用和交片分别关联各自的 `--screen`。从观众第一次听见前因看到后果的整段判断，核对换镜后表演有没有断。
 

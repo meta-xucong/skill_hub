@@ -13,13 +13,22 @@ def summarize(root):
     facts={}
     for gate,pattern in {"rehearsals":"reviews/*/rehearsal.json","performances":"reviews/*/performance.json","visual_reviews":"reviews/*/decision.json","final_listening":"reviews/*/mix.json","analysis":"*/evidence.json","boards":"*/tasks.json","reviews":"*/*.audit.json","edits":"*/technical.json","delivery":"*/sha256.json"}.items():
         facts[gate]=[p.relative_to(root).as_posix() for p in sorted((root if pattern.startswith("reviews/") else root/gate).glob(pattern))]
-    openjobs={j["attempt"]:j["state"] for j in takes.receipts(root) if j["state"] in ("pending","unknown","retrieved")}
+    receipts=takes.receipts(root)
+    unsettled=("pending","unknown","retrieved")
+    jobs=[j for j in receipts if j["state"] in unsettled]
+    openjobs={j["attempt"]:j["state"] for j in jobs}
+    resume={j["attempt"]:dialogue_qa.resume(root,j) for j in jobs}
+    known={j["attempt"] for j in receipts}
+    for row in plan.get("orders",[]):
+        if row.get("state") in unsettled and row.get("attempt") and row["attempt"] not in known:
+            openjobs[row["attempt"]]=row["state"]
+            resume[row["attempt"]]=dict(action="verify-original", note="计划有原单但缺本地订单记录，先核对，不重发")
     reserved={o["attempt"]:o["shot"] for o in plan.get("orders",[]) if o["state"]=="shortlisted"}
     current=[dict(id=s["id"],status=s["result"],hold=s["hold"]+s["warnings"]) for s in result["shots"]] if result else []
     freezes=result["freeze"] if result else []
     if (root/"private/project.lock").exists():nextstep="核对项目锁及原单，不重复启动"
     elif freezes:nextstep="先处理回单或余额问题"
-    elif openjobs:nextstep="查取原单，按画面对照和实际听审验片"
+    elif openjobs:nextstep="按 resume 核对原单或续用本地回片。会话附件只用 audio-preview 验证的副本"
     elif any(c["id"] in reserved.values() and c["status"]!="reuse" for c in current):nextstep="有保留的候选。用 screen 对照并选用，或在预算内另试演法"
     elif not current:nextstep="复核参考并写 plan.json"
     elif not facts["boards"]:nextstep="编排分镜，核对 Studio 计划"
@@ -27,7 +36,7 @@ def summarize(root):
     elif not facts["edits"]:nextstep="按原片入出点编写剪辑表"
     elif not facts["delivery"]:nextstep="核对当前剪辑、最终渲染、看听后打包"
     else:nextstep="已有交付，核对版本与用户最新要求"
-    return dict(title=meta["title"],voices=voice_context.summary(root,plan),preflight=preflight.summary(root),files=facts,shots=current,open_orders=openjobs,shortlisted=reserved,freeze=freezes,
+    return dict(title=meta["title"],voices=voice_context.summary(root,plan),preflight=preflight.summary(root),files=facts,shots=current,open_orders=openjobs,resume=resume,shortlisted=reserved,freeze=freezes,
                 reported_usd=result and result["settled_known"],unpriced=result and result["unsettled_or_unreported"],local_hint=nextstep)
 
 def reverse(root,version,src):
@@ -143,6 +152,8 @@ def main():
     import voice_reel
     voice_reel.options(action("voice-reel","version"))
     action("audition","attempt version")
+    q=action("audio-preview","version source")
+    q.add_argument("--sha256",help="核对听审命令返回的 preview_input.sha256")
     action("check-voice","attempt sheet")
     q=action("review","attempt verdict sha note")
     q.add_argument("--listening",type=Path)
@@ -224,6 +235,9 @@ def main():
             r=make(root,args.version,args.part)
         elif cmd=="voice-reel":r=voice_reel.make(root,args)
         elif cmd=="audition":r=dialogue_qa.audition(root,safeid(args.attempt),args.version)
+        elif cmd=="audio-preview":
+            import review_audio
+            r=review_audio.prepare(root,args.version,args.source,args.sha256)
         elif cmd=="check-voice":
             j=load(takes.paths(root,args.attempt)[0])
             r=dialogue_qa.check(root,j,file(args.sheet))

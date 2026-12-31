@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import wave
 from local_media import cli, file, report, run
+from review_audio import track_for, validate
 
 SR = 24000
 
@@ -14,8 +15,9 @@ def excerpt(path,start,end):
     start,end=map(float,(start,end))
     if not (0 <= start < end and end-start <= 120):
         raise ValueError("请提供以秒计的有效短句窗口，每段最长两分钟")
+    index=track_for(path)["index"]
     raw,_=run("ffmpeg","-nostdin","-v","error","-xerror","-protocol_whitelist","file,pipe",
-              "-ss",start,"-i",file(path),"-t",end-start,"-map","0:a:0","-vn","-ac","1","-ar",SR,
+              "-ss",start,"-i",file(path),"-t",end-start,"-map",f"0:{index}","-vn","-ac","1","-ar",SR,
               "-f","f32le","pipe:1")
     samples=array.array("f",raw)
     if sys.byteorder!="little":
@@ -60,7 +62,8 @@ def main():
     with path.open("xb") as handle, wave.open(handle,"wb") as target:
         target.setparams((1,2,SR,0,"NONE","not compressed"))
         target.writeframes(buf)
-    report({"review_only":True, "duration":round(len(buf)/2/SR,4),"parts":cuts})
+    report({"review_only":True, "duration":round(len(buf)/2/SR,4),"parts":cuts,
+            "ready":True,"path":str(path.resolve()),**validate(path,len(buf)/2/SR)})
 
 
 if __name__=="__main__":
