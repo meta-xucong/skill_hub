@@ -35,6 +35,7 @@ class SetupTests(unittest.TestCase):
         text = (target/"SKILL.md").read_text(encoding="utf-8")
         self.assertIn("metadata:\n", text)
         for p in ("references/install.md", "scripts/setup_drama.py", "scripts/host_probe.js",
+                  "scripts/review_audio.py", "scripts/emit_review.js",
                   "assets/index.jsx", "assets/package-lock.json"):
             self.assertTrue((target/p).is_file(), p)
         for p in ("scripts/install_codex.py", "tests", "node_modules"):

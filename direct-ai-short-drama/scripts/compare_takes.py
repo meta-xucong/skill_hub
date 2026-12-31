@@ -5,6 +5,7 @@ from dialogue_qa import samples, acoustic, relative
 from dialogue_timing import number
 from local_media import run, probe, main_stream
 from project import rev, save, media, sha, insist, read, HOME
+from review_audio import source_info
 
 
 def tracks(root, name):
@@ -126,4 +127,5 @@ def make(root, version, parts, *, labels=None, screening=False):
     save(folder/"measurements.json",clips)
     view=save(folder/"index.html",page)
     return dict(review_only=True,view=str(view),measurements=str(folder/"measurements.json"),
+                preview_inputs=[source_info(root,folder/c["preview"]) for c in clips if c["audio"]],
                 excerpts=len(clips),note="原速对照副本。保留区间内停顿，按整段匹配电平，结论按源片与成片复核。")

@@ -4,6 +4,7 @@ from dialogue import stage_note
 from local_media import main_stream, run, streams
 from project import fingerprint, insist, load, local, media, rev, safeid, save, sha
 import voice_context
+import review_audio
 
 
 def script(plan, timeline):
@@ -104,12 +105,12 @@ def make(root, edit, video, version):
     path,bind,info = snapshot(root,edit,video)
     dst = rev(root,"reviews",version)
     audio = dst/"mix.wav"
-    run("ffmpeg","-nostdin","-v","error","-xerror","-protocol_whitelist","file,pipe","-i",path,
-        "-map",f"0:{bind['audio_stream']}","-vn","-sn","-dn","-map_metadata","-1",
+    run("ffmpeg",*review_audio.audio_args(path,bind["audio_stream"]),
         "-c:a","pcm_s24le","-n",audio)
     insist(snapshot(root,edit,video)[1]==bind,"导出、剪辑或声音设定在提取时变化，重新核对")
-    sheet = save(dst/"mix.json",dict(binding=bind, wav_sha256=sha(audio), **info))
-    return dict(audio=str(audio), guide=str(sheet), version=version, review_only=True,
+    source = review_audio.source_info(root,audio)
+    sheet = save(dst/"mix.json",dict(binding=bind, wav_sha256=source["sha256"], **info))
+    return dict(audio=str(audio), guide=str(sheet), version=version, review_only=True, preview_input=source,
                 lines=len(info["cues"]), review=info["review"],
                 next="先完整盲听 mix.wav，再查 mix.json，回看实际成片。确认后 deliver 带 --listened 和本次版本名，随原有说明记下实听结论。")
 

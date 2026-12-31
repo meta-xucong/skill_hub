@@ -174,6 +174,9 @@ class Delivery(unittest.TestCase):
         self.assertEqual(self.checked['technical'],'pass')
         self.assertTrue(self.checked['listening']['review_only'])
         self.assertEqual(self.checked['listening']['lines'],3)
+        preview=self.checked['listening']['preview_input']
+        self.assertEqual(preview['sha256'],sha(self.mix/'mix.wav'))
+        self.assertEqual(preview['source'],'reviews/ears/mix.wav')
         self.assertFalse((self.mix/'listened.json').exists())
 
     def test_issue_receipt_without_copying_local_voice_files(self):

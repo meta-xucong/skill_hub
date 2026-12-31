@@ -9,6 +9,7 @@ from compare_takes import describe, tracks
 from dialogue_qa import samples
 from dialogue_timing import number
 from project import insist, load, media, rev, safeid, save, sha
+from review_audio import source_info
 
 RATE = 48000
 
@@ -148,5 +149,6 @@ def make(root, args):
     save(folder/"listen.json", dict(rate=RATE, audio_sha256=checksum, clips=public))
     save(folder/"reveal.json", dict(**bound, audio_sha256=checksum, clips=answer))
     return dict(review_only=True, audio=str(audio), marks=str(folder/"listen.json"),
+                preview_input=source_info(root,audio,checksum),
                 groups=len(candidates[0]["windows"]), per_group=len(candidates),
                 note="每组独立打乱。先记组号、位置和实听差异，再打开 reveal.json。各版整段匹配均方根电平，最终回听原混音。")

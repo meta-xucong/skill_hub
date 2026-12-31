@@ -33,6 +33,41 @@ python -B $d $p status
 
 没有录音时，`board` 的 `dialogue_timing` 只供预排。旧稿里写的 `cps` 可以表达相对快慢，调大数字不证明说得下。估算有偏差就以实读校准。给大致时长的片子可以顺着动作和呼吸重排，连同分镜、提示和报价一起更新。明确锁死时长时，试着让反应和语尾重叠、用画外接话或重组镜头。超过服务单次长度时找自然的交接处。不能改原词时别偷删字。
 
+## 会话试听
+
+本地听审保留原速、原文件和听审单。宿主需要音频附件时，使用下表的输入。不要把媒体管道、MP3、原视频或未经检查的字节直接交给会话。
+
+| 任务 | 会话试听来源 |
+| --- | --- |
+| 直连对白回片 | `audition` 结果的 `preview_input`，绑定原片和本地听审 WAV |
+| 角色串听 | `voice-reel` 的 `preview_input`，保持匿名顺序 |
+| 对照、整场试映 | `compare-takes` 或 `screen` 的 `preview_inputs`，逐条播放有声选段 |
+| 终混 | `listen-final` 的 `preview_input` 或 `verify --listen` 的 `listening.preview_input` |
+
+支持 Node 的宿主可直接运行下面的代码。用所在技能目录、实际 Python 可执行文件和项目根目录的绝对路径，`input` 取上表的一项。Windows 用 `sys.executable` 返回的程序，避免命令包装器。
+
+```js
+const {createRequire} = await import('node:module')
+const {join} = await import('node:path')
+const requireSkill = createRequire(join(skillDir, 'scripts', 'emit_review.js'))
+const {playReview} = requireSkill('./emit_review.js')
+await playReview(nodeRepl, pythonExe, projectDir, input)
+```
+
+其他宿主可从项目内素材生成副本。命令沿用[执行手册](run.md)的变量，传入未用过的版本名。已有听审输出时传原命令返回的路径和摘要。
+
+```powershell
+$take = python -B $d $p audition T01 listen01 | ConvertFrom-Json
+$src = $take.preview_input
+$check = python -B $d $p audio-preview clip01 $src.source --sha256 $src.sha256 | ConvertFrom-Json
+```
+
+只在命令成功且 `ready` 为真时读取 `path`。对将要发出的同一份字节核对 `bytes` 和 `sha256`，一致才以 `audio/wav` 发送。不要打印二进制或 Base64。独立的 `listen.py` 直接返回同格式的校验结果，可用 `emitReview(nodeRepl, report)`。本地选段、调平或单声道副本只用于试听，声道、响度、音质与交付仍回到原混音判断。
+
+程序仅取默认主音轨，排除封面，生成 24 kHz 单声道 16 位 PCM WAV。核对头部、样本数、可用的源轨时长，再完整解码比较音频数据。第一次制作或校验不通过时，从原件重提一次裸 PCM 并重建 WAV。来源变化、无音轨、重建失败或宿主拒收时停止发送。不能据此标记已听或擅自拍新镜头。
+
+会话中断后运行 `status`。按 `resume` 核对原单，`poll` 只查原单，`verify-original` 先核查原件。已有回片就按提示本地 `audition`。遇到 `resume-listening`，复用对应的听审单及 `preview_input`。没有可核对的旧副本就换版本名重提，保留旧记录。如果旧附件导致连文字也无法继续，在可用会话只带项目路径和任务要求，重新查状态，不转发坏附件。
+
 ## 原速比较
 
 要判断对手戏，按[排练与整场试映](acting.md)连着看触发与回应。实听到不同人物抢话时，保持真实起止，在后一句的听审项增加一行 `overlap` 说明听到的交叠。只能在先前角色尚未说完且说话人不同的情况下这样记。负间隔描述抢入的时长，混说区间不计算单人音高变化。听不清时回原片核对，别挪动时间让表格通过。

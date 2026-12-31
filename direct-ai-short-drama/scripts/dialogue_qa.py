@@ -5,7 +5,8 @@ import sys
 import unicodedata
 
 from project import load, save, rev, safeid, text1, runtime, media, fingerprint, insist, sha
-from local_media import main_stream, run, streams
+from local_media import run
+import review_audio
 from dialogue_timing import number
 import dialogue
 
@@ -49,10 +50,8 @@ def template(plan,digest,attempt):
 
 
 def audio_args(path):
-    track=main_stream(streams(path),"audio")
-    insist(track,"缺声音轨")
-    return ["-nostdin","-v","error","-xerror","-protocol_whitelist","file,pipe",
-            "-i",path,"-map",f"0:{track['index']}","-vn","-ac",1,"-ar",48000]
+    index=review_audio.track_for(path)["index"]
+    return [*review_audio.audio_args(path,index),"-ac",1,"-ar",48000]
 
 
 def audition(root,attempt,version):
@@ -66,9 +65,42 @@ def audition(root,attempt,version):
     folder=rev(root,"reviews",version)
     wav=folder/(attempt+".wav")
     run("ffmpeg",*audio_args(path),"-n","-c:a","pcm_s16le",wav)
-    sheet=save(folder/(attempt+".listen.json"),template(plan,job["sha256"],attempt))
-    return dict(wav=str(wav),sheet=str(sheet),beats=len(plan["beats"]),
+    insist(sha(path)==job["sha256"],"听审期间回片改变")
+    source=review_audio.source_info(root,wav)
+    sheet=save(folder/(attempt+".listen.json"),dict(template(plan,job["sha256"],attempt),wav_sha256=source["sha256"]))
+    return dict(wav=str(wav),sheet=str(sheet),beats=len(plan["beats"]),preview_input=source,
                 next="先原速盲听，再看画面。按实听记录，用 compare-takes 可连上下文核对不同演法和剪点。")
+
+
+def resume(root, job):
+    """Describe the next local step without polling or changing a receipt."""
+    if job["state"] != "retrieved":
+        return dict(action="poll", note="只核对原单，未确认前不重发")
+    try:
+        attempt=safeid(job["attempt"])
+        path=media(root,job["file"])
+        insist(sha(path)==job["sha256"],"回片变更")
+        plan=contract(root,job)
+    except (OSError,ValueError,TypeError,KeyError):
+        return dict(action="verify-original", note="核对原回单、素材与拍摄计划，不重发")
+    if not plan:
+        return dict(action="review", note="复看原片，核对环境声和画面")
+    if job.get("has_audio") is False:
+        return dict(action="verify-original", note="对白镜缺声音，核查原单和音轨")
+    matches=[]
+    for file in sorted((root/"reviews").glob("*/"+attempt+".listen.json")):
+        try:
+            sheet=load(media(root,file))
+            wav=media(root,file.parent/(attempt+".wav"))
+            if (sheet["attempt"]==attempt and sheet["take_sha256"]==job["sha256"]
+                    and sheet["plan_sha256"]==fingerprint(plan) and sheet["wav_sha256"]==sha(wav)):
+                matches.append(dict(sheet=file.relative_to(root).as_posix(),
+                                    preview_input=review_audio.source_info(root,wav,sheet["wav_sha256"])))
+        except (OSError,ValueError,TypeError,KeyError):
+            continue
+    if matches:
+        return dict(action="resume-listening", reviews=matches, note="续用原听审单，未听完先复听")
+    return dict(action="audition", note="用新版本名从本地回片提取，保留旧听审记录")
 
 
 def samples(path,window=None,*,analyze=True):
