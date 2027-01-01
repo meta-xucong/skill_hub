@@ -79,3 +79,7 @@ python -B $d $p studio b01
 `project.json` 保存片名和项目身份，`plan.json` 保存当前镜头和脱敏回单，`private` 中的服务订单只留本机。`status` 是只读入口。异常退出先核实执行进程、原始请求和是否受理，确系失效锁才处置项目内的 project.lock。确认原单前不创建下一单。回片完整时复用已有产物。所有新分析、分镜、剪辑和交付都用新版本号。
 
 可用 `DRAMA_RUNTIME` 指向受信的依赖目录，或在 Python 环境安装 numpy、requests、yt-dlp、sherpa-onnx、praat-parselmouth。预检本机 Python、FFmpeg/ffprobe、Node、npm、中文字体和相关模型。SenseVoice 的模型目录可用 `analyse --model` 指定，放 `model.int8.onnx` 与 `tokens.txt`。验证时使用 k2-fsa/sherpa-onnx 的 asr-models 发行附件 `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2`，包 SHA-256 为 `7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e`。媒体和供应商密钥不随技能包分发。
+
+## 独立配音版
+
+有对白的剪辑按[配音与复听](tts.md)使用 tts，或给 edit 传 --tts-version 同时出原版和配音版。默认预排不收费，实际送出须在当前授权内。

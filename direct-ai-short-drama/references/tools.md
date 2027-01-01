@@ -57,3 +57,7 @@ python -B "$skill\scripts\filmcheck.py" .\film.mp4 --srt .\film.srt --timeline .
 ```
 
 `--srt` 检查文字、时间码、重叠与片尾。有 JSON 台词才逐条对照 SRT 文本和时间，容差 1 毫秒，忽略空白。事件只查帧号范围。报告中的响度、真峰值、头尾偏差和帧数不能证明嘴形、硬字幕或音效已经对齐。
+
+## 独立配音版
+
+有对白的剪辑按[配音与复听](tts.md)使用 tts，或给 edit 传 --tts-version 同时出原版和配音版。默认预排不收费，实际送出须在当前授权内。

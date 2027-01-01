@@ -4,20 +4,25 @@ from pathlib import Path
 from project import load, save, safeid, local, media, sha, insist, fingerprint, file, lock, now
 def task(root,version,k):
     info=load(media(root,f"boards/{safeid(version)}/tasks.json"))
-    from board import task_digest
-    p=load(root/"plan.json")
+    from board import task_digest, opening
+    import visual, voice_context
+    p=voice_context.resolved(root,load(root/"plan.json"))
     shot=next((x for x in info["work"] if x["id"]==k),None)
     insist(shot and shot.get("image_task"),"无需生成首帧，续拍请用 anchor 从原始依据重建")
     insist(shot["task_sha256"]==task_digest(p,k) and not any(o["shot"]==k and o["state"] in
            ("unknown","retrieved","shortlisted","accepted","pending") for o in p.get("orders",[])),"镜头或参考已改变，或已有在途和可用回片，先复查")
     job=shot["image_task"]
+    current=visual.find(p,k)
+    if p.get("portraits") or p.get("appearance_notes") or any("purpose" in r for r in p.get("references",[])):
+        insist(job==opening(root,p,current,version),"原图、用途或生成说明已变化，先更新分镜")
     files=[]
     instructions=[]
     for i,ref in enumerate(job["refs"],1):
         src=media(root,ref["image"])
         insist(sha(src)==ref["sha256"],"角色参考已改变")
         files.append(str(src))
-        instructions.append(f"参考图 {i}，{ref['role']}。按角色特征参考，不要复制版面。")
+        instructions.append(visual.reference_note(i,ref) if "purpose" in ref else
+                            f"参考图 {i}，{ref['role']}。按角色特征参考，不要复制版面。")
     prompt="\n".join(instructions+[job["prompt"]])
     args={"prompt":prompt,"transparent_background":False}
     if files:args["referenced_image_paths"]=files

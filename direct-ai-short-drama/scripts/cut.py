@@ -212,7 +212,13 @@ def deliver(root,v,label,rendered,note,listened=None,look=None,screen=None):
     if visual_receipt:save(dest/"visual.json",visual_receipt)
     if acting:save(dest/"performance.json",{k:acting[k] for k in ("version","sheet","verdict","observation")})
     save(dest/"review.txt",note+"\n")
-    save(dest/"cost.json",{k:approval[k] for k in ("currency","settled_known","unsettled_or_unreported","freeze")})
+    costs={k:approval[k] for k in ("currency","settled_known","unsettled_or_unreported","freeze")}
+    if (folder/"tts.json").exists():
+        t=load(folder/"tts.json")
+        insist(t["video"]["sha256"]==q["sha256"] and t["master"]["sha256"]==sha(media(folder,"motion/public/master.wav")),
+               "换声片或配音母带已变，需核对版本")
+        costs["tts"]={k:t[k] for k in ("model","new_requests","estimate_cny","metered_list_cny","cache_hits")}
+    save(dest/"cost.json",costs)
     items=[Path(n) for n in ["timeline.json","motion/index.jsx","motion/package.json","motion/package-lock.json","motion/edit.json","motion/public/master.wav"]]
     items.extend(Path("motion/public")/i["src"] for i in load(folder/"timeline.json")["cuts"])
     pack=dest/"edit.zip"

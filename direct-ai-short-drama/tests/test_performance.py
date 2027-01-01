@@ -127,7 +127,8 @@ class Rehearsal(unittest.TestCase):
 
     @staticmethod
     def generate(*args):
-        subprocess.run(["ffmpeg","-nostdin","-v","error","-n",*args],check=True,timeout=40)
+        from local_media import binary
+        subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-n",*args],check=True,timeout=40)
 
     def fixture(self):
         self.generate("-f","lavfi","-i","color=c=green:s=320x180","-frames:v","1",self.r/"stills/a.png")

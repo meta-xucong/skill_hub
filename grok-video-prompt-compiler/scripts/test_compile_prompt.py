@@ -947,3 +947,24 @@ def test_performance_note_excludes_private_files() -> None:
             assert "direction" in str(exc)
         else:
             raise AssertionError("invalid direction")
+
+
+def test_reference_detail_reaches_actual_grok_prompt() -> None:
+    spec = example_spec("complex-outfit")
+    note = "原图的圆短轮廓和朦胧亚麻边缘"
+    spec["identity"]["appearance"] = note
+    result = compile_scene(spec)
+    assert result["prompt_for_mcp"].count(note) == 1
+    assert result["effective_spec"]["identity"]["appearance"] == note
+    assert "Preserve natural body proportions" not in result["prompt"]
+
+
+def test_reference_detail_rejects_paths_and_multiline() -> None:
+    for bad in [" ", "http://invalid.example", "a\nb", "C:/work/ref.png", "/home/f.jpg", {"note": "text"}]:
+        spec = example_spec("complex-outfit")
+        spec["identity"]["appearance"] = bad
+        try:
+            compile_scene(spec)
+        except SpecError:
+            continue
+        raise AssertionError("invalid appearance accepted")

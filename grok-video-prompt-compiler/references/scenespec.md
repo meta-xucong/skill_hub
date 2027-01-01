@@ -112,6 +112,7 @@
 ## 枚举
 
 - `reference.kind`: `clean_single_person`, `collage`, `multi_person`, `unknown`
+- `identity.appearance` 可写一行原始形态说明，按真实参考选择影响辨识的细节。优先保留既定比例。不要写文件路径、链接、鉴权材料和对白。
 - `reference.usage`: `i2v_first_frame`, `identity_only`, `keyframe`, `unknown`。这是本次任务的输入角色，不是全局默认。`i2v_first_frame` 表示图像应成为起始画面，`identity_only` 表示只提取人物特征，`keyframe` 表示图像对应指定时间位置。
 - `reference.role_aware_channel`: 当前视频接口是否明确支持把该图片作为独立身份参考或指定时间关键帧；使用布尔值或 `unknown`，由 Codex 在调用前核实。
 - `reference.source_ratio`: 源图比例，例如 `1:1`、`9:16`、`16:9`；未知时使用 `unknown`。

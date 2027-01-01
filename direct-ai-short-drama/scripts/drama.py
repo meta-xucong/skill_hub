@@ -1,9 +1,10 @@
-"""Local film CLI. Paid paths: 'submit' and 'image --explicit-api-request'. No automatic generation on restart."""
+"""Local film CLI. Paid paths: submit, image --explicit-api-request, tts --synthesize and edit --tts-version with CNY cap. No automatic generation on restart."""
 import argparse, sys, csv, shutil, subprocess, re, time
 from pathlib import Path
 from project import compiler_dir
 from project import state, load, read, save, safeid, rev, text1, lock, local, media, sha, insist, file, HERE,HOME, fingerprint
 from local_media import report, cli, main_stream,streams,ratio
+import tts, series
 import anchors,source,board,takes,cut,slate,still,preflight,dialogue_qa,voice_context,final_listen,visual,performance
 
 def summarize(root):
@@ -36,7 +37,7 @@ def summarize(root):
     elif not facts["edits"]:nextstep="按原片入出点编写剪辑表"
     elif not facts["delivery"]:nextstep="核对当前剪辑、最终渲染、看听后打包"
     else:nextstep="已有交付，核对版本与用户最新要求"
-    return dict(title=meta["title"],voices=voice_context.summary(root,plan),preflight=preflight.summary(root),files=facts,shots=current,open_orders=openjobs,resume=resume,shortlisted=reserved,freeze=freezes,
+    return dict(tts=tts.summary(root),title=meta["title"],voices=voice_context.summary(root,plan),preflight=preflight.summary(root),files=facts,shots=current,open_orders=openjobs,resume=resume,shortlisted=reserved,freeze=freezes,
                 reported_usd=result and result["settled_known"],unpriced=result and result["unsettled_or_unreported"],local_hint=nextstep)
 
 def reverse(root,version,src):
@@ -71,7 +72,7 @@ def approve(root,k,path,digest,note,provider,frame,look=None):
         v=main_stream(probe(f,"-count_frames","-show_streams")["streams"],"video")
         insist(v and str(v.get("nb_read_frames"))=="1" and f.suffix.lower()==".png" and v["codec_name"]=="png","需单幅 PNG")
         insist(abs(v["width"]/v["height"]/float(ratio(p["ratio"]))-1)<=.01,"首帧画幅不符")
-        if look or visual.needed(p,s):
+        if look or visual.needed(series.visual_plan(root,p),s):
             join=None
             if anchors.active(s):
                 recipe=anchors.manifest(root,path)
@@ -122,7 +123,9 @@ def main():
         return c
     q=action("init","title");q.add_argument("--ratio",default="16:9")
     q.add_argument("--full",action="store_true",help="完整制作，启用付费前的环境与制作绑定检查")
-    q.add_argument("--voices-from",type=Path,help="只沿用指定项目或 JSON 中的角色声线文字")
+    origin=q.add_mutually_exclusive_group()
+    origin.add_argument("--voices-from",type=Path,help="沿用声线。可信档案可含定声音源，旧工程只取文字")
+    origin.add_argument("--series-from",type=Path,help="可信本地角色档案，含定声音源、外观和原图视图")
     preflight.options(action("preflight"))
     action("host-target")
     action("status")
@@ -160,7 +163,10 @@ def main():
     q.add_argument("--visual")
     q.add_argument("--screen")
     action("settle","attempt amount note").add_argument("--cleared",action="store_true")
-    action("edit","version edl")
+    q=action("edit","version edl")
+    q.add_argument("--tts-version",help="原剪辑完成后按本集 tts.json 另出配音版")
+    q.add_argument("--max-cny",help="已授权的本次 TTS 新增标价上限，不填只预排")
+    tts.options(action("tts","version"))
     q=action("verify","version video")
     q.add_argument("--before",type=Path)
     q.add_argument("--listen",help="在技术检查通过后从实际成片提取本地终混听审版")
@@ -179,11 +185,11 @@ def main():
     if cmd=="init":
         from project import init
         preflight.storage(root,0.001)
-        notes=voice_context.inherit(args.voices_from) if args.voices_from else None
+        origin=args.series_from or args.voices_from
+        prepared=series.prepare(origin,images=bool(args.series_from)) if origin else None
         r=init(root,args.title,args.ratio)
-        if notes:
-            save(root/"project.json",dict(state(root),voice_defaults=notes),True)
-            r["voice_defaults"]=notes
+        if prepared:
+            r.update(series.attach(root,prepared))
         if args.full:
             save(root/"project.json",dict(state(root),full=True),True)
             r["next"]="完整制作已启用。先按 references/preflight.md 运行宿主检测与 preflight --record"
@@ -245,7 +251,24 @@ def main():
             return 0 if r["ready_for_review"] else 1
         elif cmd=="review":r=takes.review(root,args.attempt,args.verdict,args.note,args.sha,args.listening,args.visual,args.screen)
         elif cmd=="settle":r=takes.settle(root,args.attempt,args.amount,args.note,args.cleared)
-        elif cmd=="edit":r=cut.build(root,args.version,file(args.edl))
+        elif cmd=="tts":
+            r=tts.make(root,args)
+            if r.get("technical","pass")!="pass":
+                report(r)
+                return 1
+        elif cmd=="edit":
+            insist(not args.max_cny or args.tts_version,"请指定单独的配音版本")
+            r=cut.build(root,args.version,file(args.edl))
+            if r["technical"]=="pass" and args.tts_version:
+                insist(not load(file(args.edl)).get("fx"), "含动效请先渲染成片，然后对成片运行 tts")
+                opts=argparse.Namespace(edit=args.version,version=args.tts_version,config="tts.json",
+                       first=False,video=None,synthesize=bool(args.max_cny),cached_only=False,max_cny=args.max_cny)
+                r["tts"]=tts.make(root,opts)
+                if r["tts"].get("technical","pass")!="pass":
+                    report(r)
+                    return 1
+            elif r["technical"]=="pass" and load(local(root,"edits/"+safeid(args.version)+"/timeline.json")).get("dialogue"):
+                r["next_voice"]="授权范围内另出一版独立配音。按 references/tts.md 核对底轨、音色和标价后运行 tts。原声限定时跳过。"
         elif cmd=="verify":
             r=cut.verify(root,args.version,args.video,args.before,args.listen)
             if r["technical"]!="pass":

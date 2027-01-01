@@ -24,7 +24,69 @@ def superseded(plan, shot, text):
     return prior not in setting(plan,shot) and any(line.strip()==prior for line in (text or "").splitlines())
 
 
-def direction(plan, shot):
+def actors(shot):
+    names=shot.get("people",[])
+    shown=shot.get("visible",names)
+    insist(isinstance(shown,list) and all(n in names for n in shown) and len(set(shown))==len(shown),
+           "visible 只列本镜能看到的 people，画外声仍保留在对白里")
+    return shown
+
+
+def appearance(plan, shot):
+    notes=plan.get("appearance_notes",{})
+    return " ".join(stage_note(n,"角色名")+"，"+stage_note(notes[n],"原图外观") for n in actors(shot) if n in notes)
+
+
+def inputs(root, plan, shot):
+    """Choose trusted originals first. Never silently import earlier generated faces."""
+    portraits=plan.get("portraits",{})
+    refs=[]
+    originals=set()
+    for name,views in portraits.items():
+        for r in views:
+            originals.update((r.get("source_sha256"),r["sha256"]))
+            if name in actors(shot):
+                item=picture(root,r["image"],name+"，"+r["view"])
+                insist(item["sha256"]==r["sha256"],"单视图与系列原件不一致，请恢复原图")
+                refs.append(dict(item,purpose="character"))
+    rendered={s.get("approved_sha256") for s in plan.get("shots",[])}
+    for r in plan.get("references",[]):
+        kind=r.get("purpose")
+        insist(kind in (None,"character","scene","prop"),"核对参考图用途")
+        if kind=="character" and r["role"] not in actors(shot):
+            continue
+        item=picture(root,r["image"],r["role"])
+        if "sha256" in r:
+            insist(item["sha256"]==r["sha256"],"参考图在指定后发生了变化")
+        if item["sha256"] in originals:
+            continue
+        if portraits:
+            insist(kind, "有系列原图时，请说明额外图片用于场景、道具或其他角色")
+            if kind=="character":
+                insist(r["role"] not in portraits and item["sha256"] not in rendered,
+                       "系列角色的外观由原图确定，其他镜头只能参考场景或动作")
+        if kind:
+            item["purpose"]=kind
+        refs.append(item)
+    return refs
+
+
+def reference_note(i, ref):
+    title=ref.get("label") or ref.get("role")
+    if ref.get("purpose")=="scene":
+        return f"图{i}仅供环境、机位与光线参考，{title}。忽略其中的角色外观。"
+    if ref.get("purpose")=="prop":
+        return f"图{i}只参考道具，{title}。"
+    if ref.get("purpose")=="character":
+        return f"图{i}是角色原图，{title}。同名各图是同一个角色。"
+    return f"图{i}是外观依据，{title}。"
+
+
+def source_priority():
+    return "按角色原图保留年龄感、轮廓比例和材质的细节尺度。环境风格只作用于场景与光线，姿态、表情和服装随剧情变化，保留可辨识的外形。"
+
+
+def local_direction(plan, shot):
     note = shot.get("visual_note", plan.get("visual_note", ""))
     if note == "":
         return ""
@@ -34,9 +96,13 @@ def direction(plan, shot):
         raise ValueError("visual_note 只写一行画面意图，参考文件和凭据留在本地") from None
 
 
+def direction(plan, shot):
+    return " ".join(filter(None,[appearance(plan,shot),local_direction(plan,shot)]))
+
+
 def needed(plan, shot):
     return bool("look" in shot or shot.get("after") or any(s.get("after")==shot["id"] for s in plan["shots"])
-                or plan.get("references") or direction(plan, shot)
+                or plan.get("references") or any(n in plan.get("portraits",{}) for n in actors(shot)) or direction(plan, shot)
                 or shot.get("input_record") or shot.get("visual_review"))
 
 
@@ -75,17 +141,24 @@ def picture(root, path, title):
 
 def context(root, plan, shot):
     # The preceding image carries the pose. It cannot replace the original visual reference.
-    refs = [picture(root, r["image"], r["role"]) for r in plan.get("references", [])]
+    from series import visual_plan
+    plan=visual_plan(root,plan)
+    refs=inputs(root,plan,shot)
+    pinned=bool(plan.get("portraits") or any("purpose" in r for r in refs))
+    insist(type(shot.get("scene_anchor",False)) is bool,"scene_anchor 请用布尔值")
     head, seen = shot, set()
     while head.get("after"):
         insist(head["id"] not in seen, "镜头依赖循环")
         seen.add(head["id"])
         head = find(plan, head["after"])
-    if head is not shot and head.get("image"):
+    if head is not shot and head.get("image") and (not pinned or shot.get("scene_anchor")):
         anchor = picture(root, head["image"], "本段最初首帧 " + head["id"])
         insist(anchor["sha256"] == head.get("approved_sha256", anchor["sha256"]), "原始首帧已改变")
-        refs.append(anchor)
-    if head is not shot and not refs:
+        if pinned or shot.get("scene_anchor"):
+            anchor["purpose"]="scene"
+        if not any(r["sha256"]==anchor["sha256"] for r in refs):
+            refs.append(anchor)
+    if head is not shot and not refs and not pinned:
         original = selected(plan, head)
         anchor = asset(root, original["file"], "本段最初素材 " + head["id"])
         insist(anchor["sha256"] == original["sha256"], "本段最初素材已改变")
@@ -94,8 +167,10 @@ def context(root, plan, shot):
     design=[setting(plan,shot), plan.get("continuity"), shot.get("start"),
             shot.get("action"), shot.get("end"),
             [plan.get("cast", {}).get(p) for p in shot.get("people", [])]]
-    if "look" in shot:
+    if "look" in shot or pinned:
         design.append(shot.get("camera"))
+    if pinned:
+        design.extend([actors(shot),shot.get("still")])
     return dict(shot=shot["id"], refs=refs, note=direction(plan, shot),design=fingerprint(design))
 
 

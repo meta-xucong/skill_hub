@@ -27,6 +27,8 @@ def effective(root, plan):
 
 
 def resolved(root, plan):
+    from series import visual_plan
+    plan = visual_plan(root,plan)
     notes = effective(root, plan)
     return dict(plan, voice_notes=notes) if notes else plan
 

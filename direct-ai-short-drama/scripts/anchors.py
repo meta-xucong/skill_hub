@@ -80,13 +80,15 @@ def compose(root, pose, aspect, window=None, marks=None):
 
 
 def _recipe(plan, shot, pose, layout, guide, correction, framing=None):
-    from visual import setting
+    from visual import setting, actors, reference_note, source_priority
     intent = stage_note(text1(layout), "开场动作")
     refs = pose["refs"]
     insist(refs, "先指定原始外观依据或场景首图")
     notes = [f"生成一张 {plan['ratio']} 的连续场景首帧，保持原始参考中的形体、比例、色块和表面细节。"]
     for i, ref in enumerate(refs, 1):
-        notes.append(f"图{i}是外观依据，{ref['label']}。")
+        notes.append(reference_note(i,ref))
+    if any(r.get("purpose")=="character" for r in refs):
+        notes.extend([source_priority(),pose["note"]])
     if guide:
         notes.append(f"最后的图{len(refs)+1}仅用于衔接动作、机位和空间位置。材质、纹理与颜色取自前面的原始参考。")
     notes += [setting(plan,shot), plan.get("continuity"), shot.get("camera")]
@@ -103,16 +105,16 @@ def _recipe(plan, shot, pose, layout, guide, correction, framing=None):
                 cw=framing["window"][2]
                 notes.append(f"沿原视轴直接切到更紧的景别，主体相对上镜约放大{w/cw:.2f}倍，按本镜画框构图。")
             notes += [framing["opening"],"位置只用于构图，画面上不印数字或框线。"]
-    notes += [n+"，"+plan["cast"][n] for n in shot.get("people",[])]
-    notes += [pose["note"], "按原图保留可辨识的细节尺度、柔硬边缘与明暗过渡。只改变开场姿势、表情和已说明的场景状态。", "这一刻的动作和道具位置。"+intent, correction,
+    notes += [n+"，"+plan["cast"][n] for n in actors(shot)]
+    notes += [pose["note"] if pose["note"] not in notes else None, "按原图保留可辨识的细节尺度、柔硬边缘与明暗过渡。只改变开场姿势、表情和已说明的场景状态。", "这一刻的动作和道具位置。"+intent, correction,
               "保留下一动作所需的空间。单一画面，无参考板、标注或字幕。"]
     return "\n".join(stage_note(text1(v), "首帧说明") for v in notes if v)
 
 
 def prepare(root, key, frame, output, *, layout=None, guide=False, join=None, correction=None, window=None, marks=None):
     """Use the verified frame for blocking only. No inherited pixels by default."""
-    import source, visual
-    plan = load(root/"plan.json")
+    import source, visual, series
+    plan = series.visual_plan(root,load(root/"plan.json"))
     shot = visual.find(plan, key)
     insist(active(shot), "只对依赖上游动作的图生视频镜头准备接戏首帧")
     insist(not any(o["shot"] == key and o["state"] in
