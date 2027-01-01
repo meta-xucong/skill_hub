@@ -580,5 +580,130 @@ class Review(unittest.TestCase):
         self.assertEqual(self.row(1)["result"],"candidate")
 
 
+    def series_setup(self):
+        import series
+        f=self.r/"inputs/样本 #1.png"
+        ref=self.r.parent/"profile.json"
+        shape="织带的原始宽度和细密斜纹。"
+        save(ref,dict(appearance_notes={"甲":shape,"乙":"手绘波纹"},
+                      portraits={"甲":[dict(file=str(f),sha256=sha(f),crop=[10,12,80,100])],
+                                 "乙":[dict(file=str(f),sha256=sha(f),crop=[100,12,80,100])]}))
+        series.attach(self.r,series.prepare(ref,True))
+        plan=load(self.plan)
+        plan["cast"]={"甲":"织带","乙":"围巾"}
+        for s in plan["shots"]:
+            s.update(people=["甲","乙"],visible=["甲"])
+        save(self.plan,plan,True)
+        return shape,ref
+
+    def test_views_and_shape_precede_style(self):
+        import still
+        shape,_=self.series_setup()
+        board.build(self.r,"draft")
+        result=still.task(self.r,"draft","P01")["input"]
+        f,=result["referenced_image_paths"]
+        self.assertEqual(Path(f).parent.name,"series")
+        self.assertNotIn("手绘波纹",result["prompt"])
+        self.assertNotIn("围巾",result["prompt"])
+        self.assertLess(result["prompt"].index(shape),result["prompt"].index("明亮的窗边"))
+        self.assertEqual(result["prompt"].count(shape),1)
+        self.assertEqual(result["prompt"].count(self.note),1)
+        self.approve(None)
+        _,row,fields,_,_=takes.prepare(self.r,"P01")
+        self.assertEqual(fields["prompt"].count(shape),1)
+        self.assertNotIn("手绘波纹",fields["prompt"])
+        self.assertNotIn("visual_review",load(self.plan)["shots"][0])
+
+    def test_missing_or_changed_series_view_blocks_task(self):
+        import still
+        self.series_setup()
+        board.build(self.r,"b")
+        f=still.task(self.r,"b","P01")["input"]["referenced_image_paths"][0]
+        Path(f).write_bytes(b"stale")
+        with self.assertRaisesRegex(ValueError,"系列原件"):
+            still.task(self.r,"b","P01")
+
+    def test_legacy_render_cannot_become_implicit_reference(self):
+        self.series_setup()
+        p=load(self.plan)
+        p["references"].append(dict(role="前景",image="stills/b.png"))
+        save(self.plan,p,True)
+        with self.assertRaisesRegex(ValueError,"额外"):
+            board.build(self.r,"b")
+
+    def test_edited_reference_list_cannot_drop_role(self):
+        import still
+        self.series_setup()
+        board.build(self.r,"b")
+        task=self.r/"boards/b/tasks.json"
+        doc=load(task)
+        doc["work"][0]["image_task"]["refs"]=[]
+        save(task,doc,True)
+        with self.assertRaisesRegex(ValueError,"用途"):
+            still.task(self.r,"b","P01")
+
+    def test_continuation_originals_only(self):
+        note,_=self.series_setup()
+        self.accept()
+        result=anchors.prepare(self.r,"P02",23,"clean",join=self.link()["image"])["input"]
+        self.assertEqual(len(result["referenced_image_paths"]),1)
+        self.assertEqual(result["prompt"].count(note),1)
+        self.assertNotIn("最初首帧",result["prompt"])
+        self.assertNotIn("手绘波纹",result["prompt"])
+
+    def test_explicit_scene_never_replaces_original(self):
+        self.series_setup()
+        self.accept()
+        p=load(self.plan)
+        p["shots"][1]["scene_anchor"]=True
+        save(self.plan,p,True)
+        result=anchors.prepare(self.r,"P02",23,"scene",join=self.link()["image"])["input"]
+        self.assertEqual(len(result["referenced_image_paths"]),2)
+        self.assertIn("图2仅供环境",result["prompt"])
+        self.assertNotIn("图2是外观依据",result["prompt"])
+
+    def test_invalid_crop_rejected_offline(self):
+        import series
+        _,ref=self.series_setup()
+        data=load(ref)
+        data["portraits"]["甲"][0]["crop"]=[310,40,80,120]
+        save(ref,data,True)
+        with self.assertRaisesRegex(ValueError,"越界"):
+            series.prepare(ref,True)
+
+    def test_scene_role_cannot_override_originals(self):
+        self.series_setup()
+        plan=load(self.plan)
+        plan["references"].append(dict(role="甲",purpose="character",image="stills/b.png"))
+        save(self.plan,plan,True)
+        with self.assertRaisesRegex(ValueError,"外观由原图"):
+            board.build(self.r,"b")
+
+    def test_shot_setting_and_note_do_not_replace_identity(self):
+        shape,_=self.series_setup()
+        plan=load(self.plan)
+        plan["shots"][0].update(visual_note="表面微湿",look="夜景")
+        save(self.plan,plan,True)
+        self.approve(None)
+        sent=self.row()["send_prompt"]
+        self.assertIn(shape,sent)
+        self.assertIn("表面微湿",sent)
+        self.assertIn("夜景",sent)
+        self.assertNotIn(self.note,sent)
+
+    def test_portrait_only_approval_rechecks_original(self):
+        self.series_setup()
+        p=load(self.plan)
+        p.update(visual_note="",references=[],shots=p["shots"][:1])
+        save(self.plan,p,True)
+        meta=load(self.r/"project.json")
+        meta.pop("appearance_notes")
+        save(self.r/"project.json",meta,True)
+        self.approve(None)
+        self.assertEqual(self.row()["result"],"candidate")
+        (self.r/meta["portraits"]["甲"][0]["image"]).write_bytes(b"changed")
+        self.assertEqual(self.row()["result"],"resolve")
+
+
 if __name__ == "__main__":
     unittest.main()

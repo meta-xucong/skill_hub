@@ -43,7 +43,8 @@ def draft(plan, shot, warn, voice=None, block=None):
     cast = plan.get("cast",{})
     people = shot.get("people",[])
     insist(isinstance(people,list) and len(set(people)) == len(people), "people 需为不重复的角色列表")
-    from visual import setting
+    from visual import setting, actors
+    people = actors(shot)
     text = [str(setting(plan,shot) or "").strip(),record(shot,"camera")]
     if people:
         text.append("出镜安排。" + "　".join(f"{p}，{record(cast,p)}" for p in people))
@@ -172,8 +173,9 @@ def audit(path, plan=None):
             row["draft"]=draft(plan,s,warn,voice,block)
             actual,stamp,issues=dialogue.final_text(s,row["draft"],"\n".join(block),voice)
             note=visual.direction(plan,s)
-            if note and note not in actual:
-                actual="画面要求，不念出。"+note+"\n"+actual
+            additions=[v for v in dict.fromkeys((visual.appearance(plan,s),visual.local_direction(plan,s))) if v and v not in actual]
+            if additions:
+                actual="画面要求，不念出。"+" ".join(additions)+"\n"+actual
                 stamp=hashlib.sha256(actual.encode("utf8")).hexdigest()
             if mode=="first_frame" and (s.get("after") or note):
                 import anchors

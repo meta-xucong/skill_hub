@@ -975,6 +975,13 @@ def build_prompt(spec: dict[str, Any], audit: dict[str, Any]) -> tuple[str, str]
     if hair:
         identity_details.append(hair)
     identity_clauses: list[str] = []
+    if "appearance" in identity:
+        form = identity["appearance"]
+        if not isinstance(form, str) or not form.strip() or re.search(
+            r"(?i)[\x00-\x1f]|(?:https?|file):|[A-Z]:[\\/]|\\{2}|\bsk-[\w.-]{8,}|\bbearer\s+|(?:^|\s)(?:/|\.\.?[\\/])|\{\{dialogue\}\}", form
+        ):
+            raise SpecError("identity.appearance needs one line of visual description without links, files or credentials")
+        identity_clauses.append("Keep the reference silhouette and surface detail in motion. " + form.strip())
     if identity_details:
         identity_clauses.append("Identity details: " + ", ".join(identity_details) + ".")
     if _optional_bool(identity.get("face_locked")) is True:
@@ -982,7 +989,7 @@ def build_prompt(spec: dict[str, Any], audit: dict[str, Any]) -> tuple[str, str]
     if _optional_bool(identity.get("hair_locked")) is True:
         identity_clauses.append("Preserve the same hairstyle.")
     body_proportion_guard = _optional_bool(identity.get("body_locked")) is True
-    if body_proportion_guard:
+    if body_proportion_guard and "appearance" not in identity:
         identity_clauses.append("Preserve natural body proportions; no stretching or elongated limbs.")
 
     subject_clauses: list[str] = []

@@ -11,6 +11,8 @@ def task_digest(p,k):
     s=next(i for i in p["shots"] if i["id"]==k)
     parts=[p["ratio"],p.get("look"),p.get("cast"),p.get("references"),p.get("continuity"),s]
     if "visual_note" in p:parts.append(p["visual_note"])
+    for name in ("appearance_notes","portraits"):
+        if name in p:parts.append(p[name])
     return fingerprint(parts)
 
 def authorship(p):
@@ -20,6 +22,7 @@ def authorship(p):
           "deliverable","capability","scenes","risk","continuity","cast")
     if "visual_note" in p:keys+=("visual_note",)
     if "voice_notes" in p:keys+=("voice_notes",)
+    keys+=tuple(k for k in ("appearance_notes","portraits") if k in p)
     return fingerprint([{k:p.get(k) for k in keys},[{k:v for k,v in s.items() if k not in skip} for s in p["shots"]]])
 
 def fmt(t):
@@ -54,6 +57,30 @@ def inspect_board(snapshot, source=None):
              for s,pair in zip(flat,local) for t,k in zip(pair,("start","end"))),"本地和 Studio 分镜时间不符")
     return dict(scenes=len(groups),panels=len(panels),unassigned=missing,seconds=prior,timing_compared=bool(source))
 
+def opening(root,p,s,version):
+    refs=[]
+    for r in visual.inputs(root,p,s):
+        ref=dict(role=r["label"],image=r["file"],sha256=r["sha256"])
+        if "purpose" in r:
+            ref["purpose"]=r["purpose"]
+        refs.append(ref)
+    desc=[]
+    form=visual.appearance(p,s)
+    pinned=form or any(r.get("purpose")=="character" for r in refs)
+    if pinned:
+        desc.append(visual.source_priority())
+    if form:
+        desc.append(form)
+    desc.extend([text1(visual.setting(p,s) or "自然光写实"),"单张 "+p["ratio"]+" 场景开场画面。",text1(s["camera"])])
+    note=visual.local_direction(p,s)
+    if note:
+        desc.append(note)
+    desc+=[text1(n)+"，"+text1(p["cast"][n]) for n in visual.actors(s)]
+    tail="保留原图比例、空间、道具和动作余量。" if pinned else "保留自然比例、空间、道具和动作余量。"
+    desc+=[text1(s.get("still") or s["start"]),tail+"每个角色只出现一次。无字幕、水印、多格或三视图排版。"]
+    return dict(prompt="\n".join(desc),refs=refs,destination="stills/"+s["id"]+"-"+version+".png")
+
+
 def build(root,version):
     p=voice_context.resolved(root,load(root/"plan.json"))
     check=audit(root/"plan.json",p)
@@ -61,7 +88,6 @@ def build(root,version):
     title=text1(p["title"])
     through=text1(p["throughline"])
     story=load(root/"analysis"/safeid(p["analysis"])/"evidence.json") if p.get("analysis") else None
-    refs=[dict(role=text1(r["role"]),image=r["image"],sha256=sha(media(root,r["image"]))) for r in p.get("references",[])]
     results={r["id"]:r for r in check["shots"]}
     script=[]
     cursor=D(0)
@@ -131,11 +157,7 @@ def build(root,version):
         if s["mode"]=="first_frame" and not s.get("after") and send["result"]!="reuse" and not s.get("image"):
             insist(not any(visual.superseded(p,s,s.get(k)) for k in ("still","start","final_prompt")),
                    "首帧或送拍稿仍含旧环境整行，先统一取景")
-            desc=[text1(visual.setting(p,s) or "自然光写实"),"单张 "+p["ratio"]+" 场景开场画面。",text1(s["camera"])]
-            if visual.direction(p,s):desc.append(visual.direction(p,s))
-            desc+=[text1(n)+"，"+text1(p["cast"][n]) for n in s.get("people",[])]
-            desc += [text1(s.get("still") or s["start"]),"保留自然比例、空间、道具和动作余量。每个角色只出现一次。无字幕、水印、多格或三视图排版。"]
-            still=dict(prompt="\n".join(desc),refs=refs,destination="stills/"+k+"-"+version+".png")
+            still=opening(root,p,s,version)
         batches.append(dict(id=k,panels=[m["id"] for m in parts],image_task=still,after=s.get("after"),
                             task_sha256=task_digest(p,k),result=send["result"]))
         if s["mode"]=="first_frame" and s.get("after") and send["result"]!="reuse":
@@ -205,10 +227,10 @@ def compiler(root,k,out,plugin):
     insist(row.get("result")=="candidate","先解决镜头待审项。"+"，".join(row.get("hold",[])+row.get("warnings",[])))
     s=next(s for s in p["shots"] if s["id"]==k)
     insist(s["mode"]=="first_frame","本适配器用于单张首帧")
-    names=s.get("people",[])
+    names=visual.actors(s)
     subject=" ".join([n+" "+p["cast"][n] for n in names]) or s["label"]
     guard=p["continuity"]
-    look=visual.direction(p,s)
+    look=visual.local_direction(p,s)
     if look:guard+=" "+look
     lines=[]
     language=s.get("language") or p.get("language")
@@ -240,6 +262,9 @@ def compiler(root,k,out,plugin):
         hard_constraints=[guard,s.get("sound",p.get("sound","同期原声"))],
         negative_constraints=s.get("negative_constraints",[]),post_note=s.get("post",""),planned_first_frame=s["image"],
         handoff_requirement=s["end"],target_provider="Grok video",dependency=s.get("after"))
+    form=visual.appearance(p,s)
+    if form:
+        spec["identity"]["appearance"]=form
     if dialogue.acting(s):
         spec["performance"]["direction"]=dialogue.acting(s)
     if p.get("provider"):spec["provider"]=p["provider"]
@@ -249,6 +274,9 @@ def compiler(root,k,out,plugin):
     proc=subprocess.run([sys.executable,"-B",str(tool),"--input",str(inp),"--output",str(dst)],capture_output=True)
     insist(proc.returncode==0,"单镜编译器未通过，查看 spec 和编译器输出。"+proc.stderr.decode("utf8","replace")[-400:])
     result=load(dst)
+    if form:
+        insist(form in result["prompt_for_mcp"] and form in row["send_prompt"],
+               "核对编译器版本和送拍稿，原图外观没有完整传入")
     if dialogue.acting(s):
         insist(result.get("performance_plan",{}).get("direction")==dialogue.acting(s)
                and dialogue.acting(s) in result["prompt_for_mcp"] and dialogue.acting(s) in row["send_prompt"],

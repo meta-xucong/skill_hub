@@ -2,7 +2,7 @@
 name: grok-video-prompt-compiler
 display_name: "Grok 视频 Prompt 编译器"
 description: "将视频创意、人物参考和表演要求编译成 Grok 可用的短提示词。用于单镜设计、参考输入和接口风险核对、生成前审稿及回片对照。"
-version: 2.5.0
+version: 2.6.0
 author: meta-xucong
 agent_created: true
 ---
@@ -18,6 +18,8 @@ agent_created: true
 上游带来 `performance.direction` 时，把这一句表演提示与人物原词分开，核对实际正文里是否保留了这层意思。无声动作也能使用。不同演法分别编译，复看片段时留住对方反应。
 
 同一镜内留意说话人轮换。核对每次接话都属于原来的角色，最后回听剪辑导出的混音。只有用户已确认的样声才作为定声参照。
+
+用户给了造型原件时，按这次参考的比例、年龄感和材质写简短的 `identity.appearance`。让它在运动和表情变化中保持可辨。场景照片只借环境，动作帧只借姿态。避免把场景的写实程度和过往成图的偏差套给角色。不要把真实音源标识、样声或文件路径写进镜头描述。
 
 ## 编译和核对
 
