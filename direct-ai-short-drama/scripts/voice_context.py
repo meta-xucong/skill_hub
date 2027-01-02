@@ -17,13 +17,20 @@ def validate(voices):
 
 
 def effective(root, plan):
-    """Explicit directions for this production take precedence over the local snapshot."""
+    """Local series can opt in to preserve confirmed voices across imported plans."""
     meta = Path(root)/"project.json"
-    defaults = {}
+    defaults, settings = {}, {}
     if meta.is_file():
         settings = json.loads(meta.read_text(encoding="utf-8-sig"))
         defaults = validate(settings.get("voice_defaults", {}))
-    return {**defaults, **validate(plan.get("voice_notes", {}))}
+    result = {**defaults, **validate(plan.get("voice_notes", {}))}
+    if settings.get("fixed_roles"):
+        from series import check_fixed
+        check_fixed(settings)
+        for name in settings["fixed_roles"]:
+            result[name]=defaults[name]
+    result.update(validate(settings.get("timbre_notes",{})))
+    return result
 
 
 def resolved(root, plan):
@@ -51,6 +58,7 @@ def inherit(path):
 def summary(root, plan):
     notes = effective(root, plan)
     speakers = list(dict.fromkeys(l["who"] for s in plan.get("shots", []) for l in s.get("lines", [])))
-    return dict(voices=notes, unassigned=[who for who in speakers if who not in notes],
+    ignored=[name for name,note in plan.get("voice_notes",{}).items() if notes.get(name)!=note.strip()]
+    return dict(voices=notes, ignored_voice_overrides=ignored, unassigned=[who for who in speakers if who not in notes],
                 unused=[name for name in notes if name not in speakers],
                 note="按名字精确沿用，核对角色描述、台词演法与用户最新要求。未指定者不自动配声。")

@@ -6,12 +6,14 @@ import os
 import re
 from urllib import request, error
 import wave
+import io
 
 from project import fingerprint, insist, local, now, save, sha, load
 
 MODEL = "qwen-audio-4-tts"
 FLASH = "qwen-audio-3.1-tts-flash"
 COSY = "cosyvoice-v3.5-plus"
+QWEN3 = "qwen3-tts-flash"
 RATE = 24000
 PRICE = Decimal("0.00014")  # estimate in CNY per input unit, Beijing, before discounts
 MAX_BYTES = 12 * 1024 * 1024
@@ -29,11 +31,13 @@ def setting(name):
     return value
 
 
-def endpoint():
+def endpoint(model=None):
     space = setting("DASHSCOPE_WORKSPACE_ID")
     if space:
         insist(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,62}", space), "业务空间 ID 无效")
     host = space + ".cn-beijing.maas.aliyuncs.com" if space else "dashscope.aliyuncs.com"
+    if model == QWEN3:
+        return "https://" + host + "/api/v1/services/aigc/multimodal-generation/generation"
     return "https://" + host + "/api/v1/services/audio/tts/SpeechSynthesizer"
 
 
@@ -41,7 +45,7 @@ def units(text):
     return sum(2 if '\u3400' <= c <= '\u9fff' or '\U00020000' <= c <= '\U000323af' or '\uf900' <= c <= '\ufaff' else 1 for c in text)
 
 
-PRICES = {MODEL: PRICE, COSY: Decimal("0.00015")}
+PRICES = {MODEL: PRICE, COSY: Decimal("0.00015"), QWEN3: Decimal("0.00008")}
 
 
 def amount(receipt):
@@ -71,11 +75,15 @@ def estimate(body):
 
 
 def build(text, voice, instruction, duration=None, readings=None, *, model=MODEL, seed=None):
-    insist(model in (MODEL,FLASH,COSY), "当前不支持此百炼模型，请按档案核对")
+    insist(model in (MODEL,FLASH,COSY,QWEN3), "当前不支持此百炼模型，请按档案核对")
     insist(isinstance(voice,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", voice)
            and not voice.lower().startswith("sk-"), "无效音色 ID")
     if voice.startswith("cosyvoice-"):
         insist(voice.startswith(model+"-"),"音色和模型不匹配")
+    if model == QWEN3:
+        insist(seed is None and duration is None and not readings and not voice.startswith("cosyvoice-"),
+               "Qwen3 TTS Flash 使用预置音色和自然时长，不支持指定种子、时长或读音表")
+        return dict(model=model, input=dict(text=text, voice=voice, language_type="Chinese"))
     data = dict(text=text, voice=voice, format="pcm", sample_rate=RATE, word_timestamp_enabled=True)
     if seed is not None:
         insist(type(seed) is int and 0 <= seed <= 65535, "seed 须为 0 到 65535 的整数")
@@ -109,7 +117,7 @@ def safe_code(value):
     return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]{0,72}", value) and not value.startswith("sk-") else "unspecified"
 
 
-def decode(lines):
+def decode(lines, *, qwen3=False):
     pcm, timing = bytearray(), {}
     meter = {}
     rid = None
@@ -141,20 +149,31 @@ def decode(lines):
             done = True
             break
     insist(done and len(pcm) >= 960 and not len(pcm) % 2 and any(pcm), "未收到完整的 PCM 音频或流未结束")
+    if qwen3 and pcm.startswith(b"RIFF"):
+        # The stream uses placeholder lengths until the provider sends stop.
+        streaming = (pcm[4:8] == bytes.fromhex("bfffff7f") and pcm[36:44] == bytes.fromhex("646174619bffff7f"))
+        with wave.open(io.BytesIO(pcm), "rb") as f:
+            insist((f.getnchannels(), f.getsampwidth(), f.getframerate()) == (1, 2, RATE), "音频格式与角色配音不一致")
+            count = f.getnframes()
+            if streaming:
+                count = (len(pcm)-44)//2
+            pcm = f.readframes(min(count,MAX_BYTES//2))
+            insist(960 <= len(pcm) == 2*count and any(pcm), "缺少完整的波形数据")
     insist(not pcm.startswith((b"RIFF", b"ID3", b"OggS", b"fLaC")), "返回编码与请求不一致")
     req = rid if isinstance(rid,str) and re.fullmatch(r"[a-fA-F0-9-]{6,72}",rid) else None
     return bytes(pcm), dict(characters=meter.get("characters"), meter=meter, request_id=req, words=timing)
 
 
 def synthesize(payload, key):
-    req = request.Request(endpoint(), data=json.dumps(payload, ensure_ascii=False).encode(),
+    qwen3 = payload.get("model") == QWEN3
+    req = request.Request(endpoint(QWEN3) if qwen3 else endpoint(), data=json.dumps(payload, ensure_ascii=False).encode(),
               headers={"Authorization":"Bearer " + key, "Content-Type":"application/json", "X-DashScope-SSE":"enable"})
     try:
         with request.build_opener(NoRedirect()).open(req, timeout=65) as response:
             if "application/json" in response.headers.get("Content-Type", ""):
                 obj = json.loads(response.read(65536))
                 raise ValueError("合成未返回请求的音频流 " + safe_code(obj.get("code")))
-            return decode(response)
+            return decode(response, qwen3=True) if qwen3 else decode(response)
     except error.HTTPError as exc:
         try:
             code = safe_code(json.loads(exc.read(16384)).get("code"))

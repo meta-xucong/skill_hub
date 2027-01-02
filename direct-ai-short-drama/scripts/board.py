@@ -11,7 +11,7 @@ def task_digest(p,k):
     s=next(i for i in p["shots"] if i["id"]==k)
     parts=[p["ratio"],p.get("look"),p.get("cast"),p.get("references"),p.get("continuity"),s]
     if "visual_note" in p:parts.append(p["visual_note"])
-    for name in ("appearance_notes","portraits"):
+    for name in ("appearance_notes","portraits","material_notes"):
         if name in p:parts.append(p[name])
     return fingerprint(parts)
 
@@ -22,7 +22,7 @@ def authorship(p):
           "deliverable","capability","scenes","risk","continuity","cast")
     if "visual_note" in p:keys+=("visual_note",)
     if "voice_notes" in p:keys+=("voice_notes",)
-    keys+=tuple(k for k in ("appearance_notes","portraits") if k in p)
+    keys+=tuple(k for k in ("appearance_notes","portraits","material_notes") if k in p)
     return fingerprint([{k:p.get(k) for k in keys},[{k:v for k,v in s.items() if k not in skip} for s in p["shots"]]])
 
 def fmt(t):
@@ -72,6 +72,8 @@ def opening(root,p,s,version):
     if form:
         desc.append(form)
     desc.extend([text1(visual.setting(p,s) or "自然光写实"),"单张 "+p["ratio"]+" 场景开场画面。",text1(s["camera"])])
+    if visual.fresh(p,s) and p.get("continuity"):
+        desc.append("空间和道具关系。"+text1(p["continuity"]))
     note=visual.local_direction(p,s)
     if note:
         desc.append(note)

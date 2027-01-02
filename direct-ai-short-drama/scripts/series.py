@@ -97,6 +97,10 @@ def prepare(path, images=False):
     insist(isinstance(doc,dict),"系列资料需要 JSON 对象")
     notes=voice_context.validate(doc.get("voice_notes",{}))
     private,files,meta={},{},{}
+    timbre=voice_context.validate(doc.get("timbre_notes",{}))
+    insist(all(n in notes for n in timbre),"timbre_notes 请对应已有 voice_notes")
+    if timbre:
+        meta["timbre_notes"]=timbre
     if notes:
         meta["voice_defaults"]=notes
     sources=doc.get("tts_sources",{})
@@ -105,8 +109,14 @@ def prepare(path, images=False):
         insist(role in notes,"定声音源需要同名 voice_notes，请补全该角色的声线说明")
         private[role]=_entry(path.parent,src)
         meta.setdefault("tts_bindings",{})[role]=_pin(private[role],_voice(private[role]))
+    pinned=doc.get("fixed_roles",[])
+    insist(isinstance(pinned,list) and all(isinstance(n,str) and n in private for n in pinned)
+           and len(set(pinned))==len(pinned),"fixed_roles 只列已有声线和定声音源的角色，每人一次")
     if images:
         looks=voice_context.validate(doc.get("appearance_notes",{}))
+        for name,action in voice_context.validate(doc.get("motion_notes",{})).items():
+            insist(name in looks,"动作中的外观要求应对应同一角色的 appearance_notes")
+            looks[name]=" ".join((looks[name],action))
         if looks:
             meta["appearance_notes"]=looks
         portraits=doc.get("portraits",{})
@@ -119,8 +129,31 @@ def prepare(path, images=False):
                 insist(record["image"] not in files,"角色参考有重复，请为每位角色选单独的原图视图")
                 files[record["image"]]=raw
                 entries.append(record)
+        material=doc.get("material_notes",{})
+        insist(isinstance(material,dict),"material_notes 按角色名写原图中的体积、边缘和表面层次")
+        for name,note in material.items():
+            insist(name in looks and portraits.get(name), "材质说明需配套同一角色的外观和原图")
+            meta.setdefault("material_notes",{})[name]=stage_note(note,"material_notes")
+        for name in pinned:
+            insist(name in looks and name in portraits,name+" 缺少已确认外观或角色原图。仅配音可用 --voices-from")
+    if pinned:
+        meta["fixed_roles"]={n:identity(meta,n) for n in pinned}
     insist(meta,"系列未包含可用角色资料")
     return meta,private,files
+
+
+def identity(meta,name):
+    keys=("tts_bindings","voice_defaults","portraits","appearance_notes")
+    if name in meta.get("timbre_notes",{}):
+        keys+=("timbre_notes",)
+    if name in meta.get("material_notes",{}):
+        keys+=("material_notes",)
+    return fingerprint([meta.get(k,{}).get(name) for k in keys])
+
+
+def check_fixed(meta):
+    for name,pin in meta.get("fixed_roles",{}).items():
+        insist(pin==identity(meta,name),name+" 的系列档案快照已变，请核对定声、外观与原件")
 
 
 def attach(root, prepared):
@@ -133,7 +166,7 @@ def attach(root, prepared):
     if private:
         save(local(root,"private/series.json"),private)
     save(root/"project.json",dict(load(root/"project.json"),**meta),True)
-    return dict(voice_defaults=meta.get("voice_defaults",{}),models=models(meta),
+    return dict(voice_defaults=meta.get("voice_defaults",{}),models=models(meta),fixed_roles=list(meta.get("fixed_roles",{})),
                 portrait_counts={k:len(v) for k,v in meta.get("portraits",{}).items()})
 
 
@@ -143,11 +176,21 @@ def models(meta):
 
 def casting(root,cast,override=None):
     meta=load(root/"project.json") if (root/"project.json").is_file() else {}
+    check_fixed(meta)
+    if override:
+        check_fixed(override[0])
     result={}
     for name,spec in cast.items():
         insist(isinstance(spec,dict) and type(spec.get("recast",False)) is bool, "按角色填写配音参数")
         using = override and name in override[0].get("tts_bindings",{})
         pin=(override[0] if using else meta).get("tts_bindings",{}).get(name)
+        selected=override[0] if using else meta
+        if not spec.get("recast") and (name in meta.get("fixed_roles",{}) or name in selected.get("fixed_roles",{})):
+            expected=meta if name in meta.get("fixed_roles",{}) else selected
+            insist(pin==expected["tts_bindings"][name] and
+                   selected["voice_defaults"].get(name)==expected["voice_defaults"][name] and
+                   spec.get("character","") in ("",expected["voice_defaults"][name]),
+                   name+" 已定声，表演变化写进 direction，换声试音请明确 recast")
         if pin and not spec.get("recast"):
             try:
                 entry=override[1][name] if using else load(local(root,"private/series.json"))[name]
@@ -170,10 +213,11 @@ def visual_plan(root, plan):
     if not path.is_file():
         return plan
     data=load(path)
+    check_fixed(data)
     if not (data.get("portraits") or data.get("appearance_notes")):
         return plan
     result=plan.copy()
-    for k in ("appearance_notes","portraits"):
+    for k in ("appearance_notes","portraits","material_notes"):
         if data.get(k):
             result[k]={**plan.get(k,{}),**data[k]}
     return result
