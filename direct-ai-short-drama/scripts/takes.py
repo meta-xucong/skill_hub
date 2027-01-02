@@ -3,7 +3,7 @@ import http.client, os, json, uuid, re, time, shutil, hashlib
 from decimal import Decimal
 from project import safeid, now, sha, load, save, insist, state, media, file, text1, fingerprint, lock, local
 from slate import audit, money
-import visual, performance
+import visual, performance, transport
 from local_media import streams, main_stream
 from pathlib import Path
 HOST="api.wokey.ai"
@@ -52,11 +52,12 @@ def call(path, data=None, content=False):
     finally:conn.close()
 
 def part(fields,data,request):
+    ext,content=transport.mime(data)
     b=uuid.uuid4().hex
     arr=[]
     for k,v in fields.items():
         arr.append((f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n').encode())
-    arr.extend([(f'--{b}\r\nContent-Disposition: form-data; name="image"; filename="frame.png"\r\nContent-Type: image/png\r\n\r\n').encode(),
+    arr.extend([(f'--{b}\r\nContent-Disposition: form-data; name="image"; filename="frame.{ext}"\r\nContent-Type: {content}\r\n\r\n').encode(),
         data,("\r\n--"+b+"--\r\n").encode()])
     return b"".join(arr),"multipart/form-data; boundary="+b,"drama2-"+request
 
@@ -89,20 +90,27 @@ def prepare(root,k):
            "此模块只处理直接授权的 Wokey Grok 1.5 单图视频，不代替 Studio 付款或忽略额外选项")
     if s.get("after"):
         insist(visual.input_id(root,p,s,new_order=True)==row.get("visual_input"),"续拍首帧依据已改变")
+    if (root/"project.json").is_file():
+        fixed=state(root).get("fixed_roles",{})
+        cast={line["who"]:{} for line in s.get("lines",[]) if line["who"] in fixed}
+        if cast:
+            import series
+            series.casting(root,cast)
     image=media(root,s["image"]).read_bytes()
-    insist(image.startswith(b"\x89PNG\r\n\x1a\n") and len(image)<=25*1024**2 and hashlib.sha256(image).hexdigest()==row["image_sha256"],"首帧须为核过的 PNG")
+    insist(image.startswith(transport.PNG) and len(image)<=25*1024**2,"首帧须为核过的 PNG")
+    image,row["transport"]=transport.wire(root,media(root,s["image"]),image,row["image_sha256"],p["ratio"],p["resolution"])
     prompt=row["send_prompt"]
     text1(prompt)
     insist(all(line["say"] in prompt for line in s.get("lines",[])),"台词遗漏")
     seconds=money(row["seconds"])
     insist(seconds==int(seconds),"时长需整秒")
     f=dict(model=MODEL,mode=MODE,ratio=p["ratio"],video_resolution=p["resolution"],duration_seconds=str(int(seconds)),prompt=prompt)
-    stamp=fingerprint([f,row["image_sha256"]])
+    stamp=fingerprint([f,row["transport"]["sha256"]])
     return p,row,f,image,stamp
 
 def quote(root,k):
     p,r,f,_,fp=prepare(root,k)
-    return dict(request=fp,public_only=True,shot=k,fields=f,image_sha256=r["image_sha256"],
+    return dict(request=fp,public_only=True,shot=k,fields=f,image_sha256=r["image_sha256"],transport=r["transport"],
         prompt_sha256=r["prompt_sha256"],dialogue_timing=(r.get("dialogue") or {}).get("timing"),
         quote=price(p["ratio"],int(f["duration_seconds"]),p["resolution"]))
 
@@ -180,7 +188,7 @@ def submit(root,k,attempt,ack,budget):
         insist(load(root/"plan.json")==p and prepare(root,k)[-1]==ack,"待发内容改变，请重查")
         j=dict(shot=k,attempt=attempt,state="unknown",request=fp,fingerprint=r["fingerprint"],quote=q,
                started=now(),image_sha256=r["image_sha256"],prompt_sha256=r["prompt_sha256"],
-               voice_plan=r.get("dialogue"))
+               voice_plan=r.get("dialogue"),transport=r["transport"])
         if r.get("visual_input"):j["visual_input"]=r["visual_input"]
         intent=performance.contract(root,p,visual.find(p,k))
         if intent:j["performance"]=intent
@@ -206,6 +214,8 @@ def check_response(j,x):
     if st in ("completed","failed","cancelled","canceled") and x.get("price_usd") is not None:
         j["usd"]=str(money(x["price_usd"]))
     j["state"]="failed" if st in ("failed","cancelled","canceled") else "pending"
+    if j["state"]=="failed" and isinstance(x.get("error"),dict) and x["error"].get("charged") is False:
+        j.update(usd="0",charged=False,reconciliation="服务明确未扣费，报价另存")
     return st
 
 def poll(root,attempt):

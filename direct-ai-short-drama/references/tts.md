@@ -4,6 +4,8 @@
 
 ## 准备
 
+系列中使用 [Qwen3 TTS Flash](https://help.aliyun.com/zh/model-studio/qwen-tts-api) 预置中文音色时，档案填 qwen3-tts-flash 与确切的 voice。北京地域以每万字符 0.8 元估算，走多模态语音合成接口，接收流式 WAV 或 PCM。只发送文字、音色与中文语种。语气说明用于本地排演和听审，这个入口不发送表演指令，不能指定 seed、duration、rate 或读音表。依靠原句和标点安排表演，核对实际结果。没有台词的角色不合成。
+
 - 北京地域按角色使用 [Qwen Audio 4 或 3.1 Flash](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-http-api) 或 [CosyVoice 3.5 Plus](https://help.aliyun.com/zh/model-studio/cosyvoice-tts-http-api)。模型 ID 分别为 `qwen-audio-4-tts`、`qwen-audio-3.1-tts-flash`、`cosyvoice-v3.5-plus`。先核对所选模型和音源的兼容性。检查 DASHSCOPE_API_KEY，业务空间专属入口再设 DASHSCOPE_WORKSPACE_ID。Windows 进程未继承时也可读当前用户变量。未指定空间走北京共享入口，失败后不要换账户或地域。只发送对应语句、发音和表演指令，音画、密钥、回单留在本地，密钥只用于请求头鉴权。Python 需要 NumPy 和可执行的 FFmpeg、ffprobe。沿用 voice.py 修音高时还需 Praat Parselmouth。
 - 导演先核对这次允许用的服务、人物与花费。TTS 人民币和视频美元、Studio 积分单列。按[当前报价](https://help.aliyun.com/zh/model-studio/model-pricing)核对北京地区标价。Qwen Audio 4、CosyVoice 3.5 Plus 分别按每万字符 1.4 元、1.5 元预估。3.1 Flash 每百万输入、输出令牌分别按 1.5 元、12 元计算。发送前只能估算输出长度，`--max-cny` 控制发送前估价，不保证服务端账单封顶。实际以上游回执与账单为准。遇到严格不可超额的要求先确认服务端额度保障。未获付费许可只做本地预排。不要用第三方接口代替拒绝的 Studio 支付。
 - 把另一条无目标对白、长度和画面相同的干净底轨保留下来。可以是分开的音乐、环境和拟音。原声中叠有别的演员时，把他们也放进底轨，或者先单独处理重叠。不能把带原人声的混音当成底轨。缺少可用分轨时先交试音，告知未混合的原因。确实只有干声才能显式用 dry_speech_only。

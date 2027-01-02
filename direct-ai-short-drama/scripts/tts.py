@@ -76,6 +76,7 @@ def script(root, plan, tl, cfg, *, override=None):
     notes = voice_context.effective(root, plan)
     if override:
         notes.update(override[0].get("voice_defaults",{}))
+        notes.update(override[0].get("timbre_notes",{}))
     last = 0
     for r in rows:
         insist(len(r) >= 4 and r[3] and type(r[0]) is int and type(r[1]) is int
@@ -124,6 +125,7 @@ def script(root, plan, tl, cfg, *, override=None):
         body = api.build(text, voice, instruction, duration, opt.get("pronunciation"),
                          model=speaker["model"],seed=opt.get("seed",speaker.get("seed")))
         if "rate" in opt:
+            insist(body["model"] != api.QWEN3, "Qwen3 TTS Flash 使用自然语速，不传 rate")
             speed = number(opt["rate"])
             insist(.5 <= speed <= 2, "源头语速应在 0.5 到 2 之间")
             body["input"]["rate"] = speed

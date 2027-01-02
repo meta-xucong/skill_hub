@@ -2,6 +2,64 @@
 import os,sys,subprocess
 from pathlib import Path
 from project import load, save, safeid, local, media, sha, insist, fingerprint, file, lock, now
+def opening_record(root,plan,shot,version,job):
+    """Keep the recipe local. A matching recipe is not an aesthetic verdict."""
+    import visual
+    scene=[]
+    for ref in plan.get("references",[]):
+        if ref.get("purpose")=="scene":
+            path=media(root,ref["image"])
+            digest=sha(path)
+            insist(ref.get("sha256",digest)==digest,"场景参考已变，请更新环境描述和分镜")
+            scene.append(digest)
+    return dict(schema=1,shot=shot["id"],version=version,task=fingerprint(job),
+                context=fingerprint(visual.context(root,plan,shot)),scene_only=scene)
+
+
+def _register(root,plan,shot,version,job):
+    from visual import fresh
+    if not fresh(plan,shot):
+        return
+    record=opening_record(root,plan,shot,version,job)
+    sidecar=local(root,Path(job["destination"]).with_suffix(".opening.json"))
+    if sidecar.exists():
+        insist(load(sidecar)==record,"已有不同构图的首帧任务，请使用新分镜版本")
+    else:
+        save(sidecar,record)
+
+
+def require_fresh(root,plan,shot,data):
+    """Apply only at approval and new submission. Old takes remain reviewable."""
+    import anchors,board,series,visual
+    plan=series.visual_plan(root,plan)
+    if not visual.fresh(plan,shot):
+        return
+    target=data["image"]
+    if not shot.get("after"):
+        record=local(root,Path(target["file"]).with_suffix(".opening.json"))
+        insist(record.is_file(),"独立首帧请先用 board 和 image 从原图安排新构图，再核对生成图")
+        proof=load(record)
+        version=safeid(proof.get("version",""))
+        job=board.opening(root,plan,shot,version)
+        insist(target["file"]==job["destination"] and proof==opening_record(root,plan,shot,version,job),
+               "角色原图、材质、构图或任务已变化，请更新分镜并重新生成首帧")
+    def pixels(item):
+        return anchors._pixels(media(root,item["file"]),item["sha256"])
+    key=pixels(target)
+    for item in data["refs"]:
+        insist(key!=pixels(item),"角色和道具原图不能直接充当场景首帧")
+    for ref in plan.get("references",[]):
+        if ref.get("purpose")=="scene":
+            old=visual.picture(root,ref["image"],"旧场景")
+            insist(key!=pixels(old),"旧场景只提供环境描述，不能直接复用为新首帧")
+    for other in plan.get("shots",[]):
+        if other["id"]!=shot["id"] and other.get("approved_sha256") and other.get("image"):
+            other_file=local(root,other["image"])
+            if other_file.is_file():
+                insist(key!=anchors._pixels(other_file,sha(other_file)),
+                       "与其他镜头的起始画面相同，请从原图独立构图。连续表演可合拍一镜")
+
+
 def task(root,version,k):
     info=load(media(root,f"boards/{safeid(version)}/tasks.json"))
     from board import task_digest, opening
@@ -13,7 +71,7 @@ def task(root,version,k):
            ("unknown","retrieved","shortlisted","accepted","pending") for o in p.get("orders",[])),"镜头或参考已改变，或已有在途和可用回片，先复查")
     job=shot["image_task"]
     current=visual.find(p,k)
-    if p.get("portraits") or p.get("appearance_notes") or any("purpose" in r for r in p.get("references",[])):
+    if visual.fresh(p,current) or p.get("portraits") or p.get("appearance_notes") or any("purpose" in r for r in p.get("references",[])):
         insist(job==opening(root,p,current,version),"原图、用途或生成说明已变化，先更新分镜")
     files=[]
     instructions=[]
@@ -28,6 +86,7 @@ def task(root,version,k):
     if files:args["referenced_image_paths"]=files
     dest=local(root,job["destination"])
     insist(not dest.exists(),"已有输出，检查后复用")
+    _register(root,p,current,version,job)
     return dict(input=args,destination=str(dest),ratio=p["ratio"],approval_needed_for_cli=fingerprint([prompt,[x["sha256"] for x in job["refs"]],p["ratio"],"gpt-image-2","high"]))
 def api(root,version,k,tool,ack=None):
     item=task(root,version,k)

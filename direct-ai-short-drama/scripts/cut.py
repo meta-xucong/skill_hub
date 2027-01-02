@@ -154,6 +154,42 @@ def build(root,version,edl):
     status=checkfilm(target,tl,srt,folder/"technical.json")
     return dict(technical=status,frames=cursor,folder=str(folder),preview="film.mp4 仅外置字幕、无动效。含动效请输出 motion 成片",audio="master.wav")
 
+def use_master(root, version, video, digest, label, listen):
+    """One existing locked picture and one approved mix. Never re-time or layer old dialogue."""
+    from project import lock
+    with lock(root):
+        folder=local(root,"edits/"+safeid(version))
+        picture=media(root,video)
+        master=media(folder,"motion/public/master.wav")
+        out=local(folder,safeid(label)+".mp4")
+        proof=out.with_suffix(".master.json")
+        insist(not any(p.exists() for p in (out,proof,out.with_suffix(".qa.json"),
+                                             local(root,"reviews/"+safeid(listen)))),"保留已有导出，换新版本名")
+        insist(sha(master)==digest,"母带与核定版本不一致")
+        tl=load(media(folder,"timeline.json"))
+        edit=load(media(folder,"motion/edit.json"))
+        insist(all(tl[k]==edit[k] for k in ("rate","frames","cuts","dialogue")),"时间线与剪辑工程不一致")
+        tracks=streams(picture)
+        videos=[v for v in tracks if v["codec_type"]=="video"]
+        audio=streams(master)
+        insist(len(videos)==1 and len(audio)==1 and audio[0]["codec_type"]=="audio" and
+               audio[0]["codec_name"].startswith("pcm_") and int(audio[0]["sample_rate"])==48000 and
+               audio[0]["channels"]==2,"需要单画面视频及 48 kHz 双声道 PCM 母带")
+        v=videos[0]
+        duration=tl["frames"]/tl["rate"]
+        insist(int(v.get("nb_frames",0))==tl["frames"] and ratio(v["avg_frame_rate"])==tl["rate"] and
+               abs(float(v.get("duration",0))-duration)<.001 and
+               abs(float(audio[0].get("duration",0))-duration)<.001,"声画时长不一致，请调整剪点或重新对位，未变速")
+        ff(out,"-i",picture,"-i",master,"-map","0:v:0","-map","1:a:0","-map_metadata","-1",
+           "-map_chapters","-1","-c:v","copy","-c:a","aac","-b:a","256k","-movflags","+faststart")
+        insist(sha(master)==digest and sum(t["codec_type"]=="audio" for t in streams(out))==1,
+               "母带已改变或出现多条音轨，请隔离本次输出")
+        result=verify(root,version,str(out),picture,listen)
+        save(proof,dict(master_sha256=digest,video_sha256=sha(picture),output_sha256=sha(out),
+                        technical=result["technical"],listening=listen))
+        return dict(result,video=out.relative_to(root).as_posix(),master_sha256=digest)
+
+
 def verify(root,v,rendered,base=None,listen=None):
     folder=local(root,"edits/"+safeid(v))
     srt=folder/"film.srt"

@@ -96,6 +96,8 @@ def audit(path, plan=None):
     attempts = defaultdict(list)
     known = Decimal(0)
     unknown = []
+    import readthrough
+    read_holds=readthrough.pending(root,plan)
     frozen = []
     balance = plan.get("balance","unknown")
     insist(balance in ("unknown","sufficient","insufficient"),"balance 取 unknown、sufficient 或 insufficient")
@@ -162,6 +164,7 @@ def audit(path, plan=None):
             row["result"]="resolve" if hold else "reuse"
         else:
             hold.extend(frozen)
+            hold.extend(read_holds)
             seconds = money(s["seconds"])
             insist(seconds>0,f"{tag} 申请时长须大于零")
             row["seconds"]=str(seconds.normalize()) if seconds%1 else str(int(seconds))
@@ -172,6 +175,8 @@ def audit(path, plan=None):
             block=[]
             row["draft"]=draft(plan,s,warn,voice,block)
             actual,stamp,issues=dialogue.final_text(s,row["draft"],"\n".join(block),voice)
+            if mode=="text" and visual.fresh(plan,s):
+                hold.append("指定了角色材质或原生近景，改用 first_frame 从原图构图")
             note=visual.direction(plan,s)
             additions=[v for v in dict.fromkeys((visual.appearance(plan,s),visual.local_direction(plan,s))) if v and v not in actual]
             if additions:
@@ -224,7 +229,7 @@ def audit(path, plan=None):
                 if visual.superseded(plan,s,actual):
                     hold.append("送拍稿仍含被本镜替换的整段场景说明，先统一取景")
                 notes.append(local_look)
-            if "look" in s or row.get("opening"):
+            if "look" in s or row.get("opening") or visual.fresh(plan,s):
                 notes.append(record(s,"camera"))
             if row.get("opening"):
                 notes.append(row["opening"])

@@ -32,9 +32,30 @@ def actors(shot):
     return shown
 
 
+def material(plan, shot):
+    notes=plan.get("material_notes",{})
+    insist(isinstance(notes,dict),"material_notes 按角色填写")
+    details=[]
+    for name in actors(shot):
+        if name in notes:
+            insist(plan.get("portraits",{}).get(name) and name in plan.get("appearance_notes",{}),
+                   "材质说明需配套同一角色的外观和原图")
+            details.append(stage_note(name,"角色名")+"，"+stage_note(notes[name],"material_notes"))
+    return " ".join(details)
+
+
+def fresh(plan, shot):
+    """Independent opening or anchor with a character material study or a native detail shot."""
+    return bool(material(plan,shot) or "detail_frame" in shot)
+
+
 def appearance(plan, shot):
     notes=plan.get("appearance_notes",{})
-    return " ".join(stage_note(n,"角色名")+"，"+stage_note(notes[n],"原图外观") for n in actors(shot) if n in notes)
+    form=" ".join(stage_note(n,"角色名")+"，"+stage_note(notes[n],"原图外观") for n in actors(shot) if n in notes)
+    details=material(plan,shot)
+    if details:
+        return form+" 角色的体积、边缘与表面层次以原图为准，场景风格仅用于环境和光线。"+details+" 动作中保留这些层次，轮廓与背景分开，亮部保留细节。"
+    return form
 
 
 def inputs(root, plan, shot):
@@ -42,17 +63,37 @@ def inputs(root, plan, shot):
     portraits=plan.get("portraits",{})
     refs=[]
     originals=set()
+    choices=shot.get("portrait_views",{})
+    insist(isinstance(choices,dict),"portrait_views 按出镜者指定已登记的原图视角")
+    for name,view in choices.items():
+        insist(name in actors(shot) and isinstance(view,str) and
+               sum(r["view"]==view for r in portraits.get(name,[]))==1,
+               "从出镜者的原图中选择一个名称唯一的 view")
     for name,views in portraits.items():
         for r in views:
             originals.update((r.get("source_sha256"),r["sha256"]))
-            if name in actors(shot):
+            if name in actors(shot) and (name not in choices or choices[name]==r["view"]):
                 item=picture(root,r["image"],name+"，"+r["view"])
                 insist(item["sha256"]==r["sha256"],"单视图与系列原件不一致，请恢复原图")
                 refs.append(dict(item,purpose="character"))
+    protect=fresh(plan,shot)
+    scenes=[]
+    if protect:
+        from anchors import _pixels
+        for ref in plan.get("references",[]):
+            if ref.get("purpose")=="scene":
+                path=media(root,ref["image"])
+                digest=sha(path)
+                insist(ref.get("sha256",digest)==digest,"场景参考已变，请更新环境描述和分镜")
+                scenes.append(_pixels(path,digest))
     rendered={s.get("approved_sha256") for s in plan.get("shots",[])}
     for r in plan.get("references",[]):
         kind=r.get("purpose")
         insist(kind in (None,"character","scene","prop"),"核对参考图用途")
+        if protect:
+            insist(kind,"独立首帧请标明每张参考图的用途")
+            if kind=="scene":
+                continue  # Carry the environment as text only, even when a past cast is visible.
         if kind=="character" and r["role"] not in actors(shot):
             continue
         item=picture(root,r["image"],r["role"])
@@ -60,6 +101,10 @@ def inputs(root, plan, shot):
             insist(item["sha256"]==r["sha256"],"参考图在指定后发生了变化")
         if item["sha256"] in originals:
             continue
+        if protect:
+            insist(item["sha256"] not in rendered and
+                   (not scenes or _pixels(media(root,item["file"]),item["sha256"]) not in scenes),
+                   "已有镜头只用于描述环境和动作，另备独立角色或道具原图")
         if portraits:
             insist(kind, "有系列原图时，请说明额外图片用于场景、道具或其他角色")
             if kind=="character":
@@ -88,10 +133,13 @@ def source_priority():
 
 def local_direction(plan, shot):
     note = shot.get("visual_note", plan.get("visual_note", ""))
+    extra=""
+    if "detail_frame" in shot:
+        extra="按本镜机位直接构成原生近景，预留动作空间。"+stage_note(shot["detail_frame"],"detail_frame")
     if note == "":
-        return ""
+        return extra
     try:
-        return stage_note(note, "visual_note")
+        return " ".join(filter(None,[stage_note(note, "visual_note"),extra]))
     except ValueError:
         raise ValueError("visual_note 只写一行画面意图，参考文件和凭据留在本地") from None
 
@@ -144,14 +192,15 @@ def context(root, plan, shot):
     from series import visual_plan
     plan=visual_plan(root,plan)
     refs=inputs(root,plan,shot)
-    pinned=bool(plan.get("portraits") or any("purpose" in r for r in refs))
+    protect=fresh(plan,shot)
+    pinned=bool(protect or plan.get("portraits") or any("purpose" in r for r in refs))
     insist(type(shot.get("scene_anchor",False)) is bool,"scene_anchor 请用布尔值")
     head, seen = shot, set()
     while head.get("after"):
         insist(head["id"] not in seen, "镜头依赖循环")
         seen.add(head["id"])
         head = find(plan, head["after"])
-    if head is not shot and head.get("image") and (not pinned or shot.get("scene_anchor")):
+    if not protect and head is not shot and head.get("image") and (not pinned or shot.get("scene_anchor")):
         anchor = picture(root, head["image"], "本段最初首帧 " + head["id"])
         insist(anchor["sha256"] == head.get("approved_sha256", anchor["sha256"]), "原始首帧已改变")
         if pinned or shot.get("scene_anchor"):
@@ -218,6 +267,8 @@ def checked_input(root, plan, shot, *, new_order=False):
     if new_order:
         import anchors
         anchors.require(shot, data)
+        import still
+        still.require_fresh(root,plan,shot,data)
     insist(record.get("binding") == fingerprint(data), "首帧或原始依据有变，重新核实并 approve")
     if proof:
         insist(proof.get("verdict") == "keep" and proof.get("observation"), "核对实际画面记录")

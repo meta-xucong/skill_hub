@@ -80,6 +80,7 @@ def approve(root,k,path,digest,note,provider,frame,look=None):
                 join=load(recipe)["pose"]
             data=visual.candidate(root,p,s,path,frame,join)
             anchors.require(s,data)
+            still.require_fresh(root,p,s,data)
             if look:
                 s["visual_review"]=visual.confirm(root,look,data)
                 s.pop("input_record",None)
@@ -133,6 +134,7 @@ def main():
     q=action("analyse","video version");q.add_argument("--threshold",type=float,default=.18);q.add_argument("--asr",action="store_true");q.add_argument("--model",type=Path);q.add_argument("--cuts",type=Path)
     q=action("asr","wav output");q.add_argument("--model",type=Path)
     action("reverse","version csv")
+    q=action("readthrough");q.add_argument("--confirm");q.add_argument("--note")
     action("board","version")
     q=action("image","version shot");q.add_argument("--cli-dry",action="store_true");q.add_argument("--explicit-api-request")
     q.add_argument("--image-tool",type=Path,default=preflight.services.IMAGE_TOOL)
@@ -167,6 +169,8 @@ def main():
     q.add_argument("--tts-version",help="原剪辑完成后按本集 tts.json 另出配音版")
     q.add_argument("--max-cny",help="已授权的本次 TTS 新增标价上限，不填只预排")
     tts.options(action("tts","version"))
+    q=action("use-master","version video sha label")
+    q.add_argument("--listen",required=True,help="用确认过的完整母带另存单声轨版，留出本次终混复听文件")
     q=action("verify","version video")
     q.add_argument("--before",type=Path)
     q.add_argument("--listen",help="在技术检查通过后从实际成片提取本地终混听审版")
@@ -207,6 +211,9 @@ def main():
         elif cmd=="analyse":r=source.analyse(root,media(root,args.video),args.version,args.threshold,args.asr,args.model,args.cuts)
         elif cmd=="asr":r=source.transcript(media(root,args.wav),local(root,args.output),args.model)
         elif cmd=="reverse":r=reverse(root,args.version,args.csv)
+        elif cmd=="readthrough":
+            import readthrough
+            r=readthrough.read(root,args.confirm,args.note)
         elif cmd=="board":r=board.build(root,args.version)
         elif cmd=="image":
             insist(not (args.cli_dry and args.explicit_api_request),"预检和实拍互斥")
@@ -269,8 +276,11 @@ def main():
                     return 1
             elif r["technical"]=="pass" and load(local(root,"edits/"+safeid(args.version)+"/timeline.json")).get("dialogue"):
                 r["next_voice"]="授权范围内另出一版独立配音。按 references/tts.md 核对底轨、音色和标价后运行 tts。原声限定时跳过。"
-        elif cmd=="verify":
-            r=cut.verify(root,args.version,args.video,args.before,args.listen)
+        elif cmd in ("verify","use-master"):
+            if cmd=="use-master":
+                r=cut.use_master(root,args.version,args.video,args.sha,args.label,args.listen)
+            else:
+                r=cut.verify(root,args.version,args.video,args.before,args.listen)
             if r["technical"]!="pass":
                 report(r)
                 return 1
